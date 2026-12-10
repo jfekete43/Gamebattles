@@ -1,0 +1,241 @@
+// Data model for the ladder platform.
+//
+// SQLite is used for local development. To move to Postgres, change the
+// datasource provider, swap the driver adapter in src/lib/db.ts, and create a
+// fresh migration. String fields documented as "one of" are enums in spirit;
+// SQLite has no native enum type, so the allowed values live in
+// src/lib/constants.ts.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model User {
+  id           String   @id @default(cuid())
+  /// Display form, as the player typed it ("xXSniperXx").
+  username     String   @unique
+  /// Lower-cased username, so "Sniper" and "sniper" can't both exist.
+  usernameKey  String   @unique
+  /// Always stored lower-cased.
+  email        String   @unique
+  passwordHash String
+  /// One of: USER, ADMIN
+  role         String   @default("USER")
+  country      String?
+  bio          String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  sessions          Session[]
+  ownedClans        Clan[]            @relation("ClanOwner")
+  clanMemberships   ClanMember[]
+  ladderEntries     LadderEntry[]
+  tournamentEntries TournamentEntry[]
+  newsPosts         NewsPost[]
+}
+
+model Session {
+  /// SHA-256 of the token held in the browser cookie; the raw token is never stored.
+  id        String   @id
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model Game {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  name        String
+  /// Short label used on game cards ("COD", "RL").
+  shortName   String
+  publisher   String?
+  /// Comma-separated list, e.g. "PS5,Xbox,PC".
+  platforms   String
+  /// Hex color used to draw the game's card art.
+  accentColor String
+  sortOrder   Int      @default(0)
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  ladders     Ladder[]
+  tournaments Tournament[]
+}
+
+model Ladder {
+  id           String   @id @default(cuid())
+  gameId       String
+  game         Game     @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  /// Unique within its game; used in URLs (/games/rocket-league/2v2).
+  slug         String
+  name         String
+  /// 1 = solo ladder (entries are players); 2+ = team ladder (entries are clans).
+  teamSize     Int      @default(1)
+  /// null = cross-platform.
+  platform     String?
+  /// One of: GLICKO2, ELO
+  ratingSystem String   @default("GLICKO2")
+  description  String?
+  rules        String?
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  entries LadderEntry[]
+  matches Match[]
+
+  @@unique([gameId, slug])
+}
+
+model Clan {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  /// Short tag shown next to names, e.g. "VOID".
+  tag         String   @unique
+  description String?
+  ownerId     String
+  owner       User     @relation("ClanOwner", fields: [ownerId], references: [id])
+  createdAt   DateTime @default(now())
+
+  members           ClanMember[]
+  ladderEntries     LadderEntry[]
+  tournamentEntries TournamentEntry[]
+}
+
+model ClanMember {
+  clanId   String
+  clan     Clan     @relation(fields: [clanId], references: [id], onDelete: Cascade)
+  userId   String
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// One of: LEADER, CAPTAIN, MEMBER
+  role     String   @default("MEMBER")
+  joinedAt DateTime @default(now())
+
+  @@id([clanId, userId])
+  @@index([userId])
+}
+
+/// A competitor on one ladder: a player on solo ladders, a clan on team ladders.
+model LadderEntry {
+  id              String    @id @default(cuid())
+  ladderId        String
+  ladder          Ladder    @relation(fields: [ladderId], references: [id], onDelete: Cascade)
+  userId          String?
+  user            User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clanId          String?
+  clan            Clan?     @relation(fields: [clanId], references: [id], onDelete: Cascade)
+  rating          Float     @default(1500)
+  /// Glicko-2 rating deviation (uncertainty). Unused by Elo ladders.
+  ratingDeviation Float     @default(350)
+  /// Glicko-2 volatility. Unused by Elo ladders.
+  volatility      Float     @default(0.06)
+  peakRating      Float     @default(1500)
+  wins            Int       @default(0)
+  losses          Int       @default(0)
+  draws           Int       @default(0)
+  /// Positive = current win streak, negative = current loss streak.
+  streak          Int       @default(0)
+  lastMatchAt     DateTime?
+  createdAt       DateTime  @default(now())
+
+  homeMatches Match[] @relation("HomeEntry")
+  awayMatches Match[] @relation("AwayEntry")
+
+  @@unique([ladderId, userId])
+  @@unique([ladderId, clanId])
+  @@index([ladderId, rating])
+}
+
+model Match {
+  id          String      @id @default(cuid())
+  ladderId    String
+  ladder      Ladder      @relation(fields: [ladderId], references: [id], onDelete: Cascade)
+  homeEntryId String
+  homeEntry   LadderEntry @relation("HomeEntry", fields: [homeEntryId], references: [id], onDelete: Cascade)
+  awayEntryId String
+  awayEntry   LadderEntry @relation("AwayEntry", fields: [awayEntryId], references: [id], onDelete: Cascade)
+  /// One of: PENDING, ACCEPTED, DISPUTED, COMPLETED, CANCELLED
+  status      String      @default("PENDING")
+  scheduledAt DateTime?
+  bestOf      Int         @default(1)
+  homeScore   Int?
+  awayScore   Int?
+  /// One of: HOME, AWAY, DRAW. Set when the match completes.
+  result      String?
+
+  homeRatingBefore Float?
+  homeRatingAfter  Float?
+  awayRatingBefore Float?
+  awayRatingAfter  Float?
+
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([ladderId, completedAt])
+  @@index([status, completedAt])
+}
+
+model Tournament {
+  id               String   @id @default(cuid())
+  slug             String   @unique
+  gameId           String
+  game             Game     @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  name             String
+  /// One of: SINGLE_ELIMINATION, DOUBLE_ELIMINATION, ROUND_ROBIN
+  format           String   @default("SINGLE_ELIMINATION")
+  teamSize         Int      @default(1)
+  platform         String?
+  maxEntrants      Int      @default(32)
+  /// 0 = free to enter. Stored in cents to avoid floating-point money.
+  entryFeeCents    Int      @default(0)
+  prizePoolCents   Int      @default(0)
+  /// Free-text prize line, e.g. "Winner gets a custom controller".
+  prizeDescription String?
+  /// One of: UPCOMING, REGISTRATION, IN_PROGRESS, COMPLETED, CANCELLED
+  status           String   @default("UPCOMING")
+  startsAt         DateTime
+  description      String?
+  createdAt        DateTime @default(now())
+
+  entries TournamentEntry[]
+
+  @@index([status, startsAt])
+}
+
+model TournamentEntry {
+  id           String     @id @default(cuid())
+  tournamentId String
+  tournament   Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  userId       String?
+  user         User?      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clanId       String?
+  clan         Clan?      @relation(fields: [clanId], references: [id], onDelete: Cascade)
+  seed         Int?
+  createdAt    DateTime   @default(now())
+
+  @@unique([tournamentId, userId])
+  @@unique([tournamentId, clanId])
+}
+
+model NewsPost {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  title       String
+  excerpt     String
+  body        String
+  /// One of: ANNOUNCEMENT, TOURNAMENT, LADDER, UPDATE
+  category    String   @default("ANNOUNCEMENT")
+  /// Featured posts rotate through the home page slider.
+  featured    Boolean  @default(false)
+  publishedAt DateTime @default(now())
+  authorId    String?
+  author      User?    @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([featured, publishedAt])
+}
