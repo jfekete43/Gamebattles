@@ -1,3 +1,7 @@
+import type { FieldErrors, ValidationResult } from "@/lib/forms";
+
+export type { FieldErrors, ValidationResult };
+
 export const USERNAME_MIN = 3;
 export const USERNAME_MAX = 20;
 export const PASSWORD_MIN = 8;
@@ -7,17 +11,12 @@ const USERNAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export type SignupField = "username" | "email" | "password";
-export type FieldErrors<F extends string> = Partial<Record<F, string>>;
 
 export interface SignupInput {
   username: string;
   email: string;
   password: string;
 }
-
-export type ValidationResult<T, F extends string> =
-  | { ok: true; data: T }
-  | { ok: false; errors: FieldErrors<F> };
 
 export function usernameKey(username: string): string {
   return username.toLowerCase();

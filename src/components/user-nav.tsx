@@ -1,6 +1,10 @@
-import { logout } from "@/lib/auth/actions";
+import Link from "next/link";
 import { getCurrentUser } from "@/lib/auth/session";
-import { ButtonLink, buttonClass } from "./ui";
+import { countActionItems } from "@/lib/data/dashboard";
+import { requestTime } from "@/lib/time";
+import { CountBubble } from "./badges";
+import { ButtonLink } from "./ui";
+import { UserMenu } from "./user-menu";
 
 export async function UserNav() {
   const user = await getCurrentUser();
@@ -18,22 +22,22 @@ export async function UserNav() {
     );
   }
 
+  const count = await countActionItems(user.id, await requestTime());
   return (
     <>
-      <span className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-medium text-ink-100">
-        <span
-          aria-hidden
-          className="flex size-7 items-center justify-center rounded-full bg-gradient-to-br from-brand-400 to-brand-700 font-display text-sm font-bold text-ink-950"
-        >
-          {user.username.charAt(0).toUpperCase()}
-        </span>
-        <span className="hidden sm:inline">{user.username}</span>
-      </span>
-      <form action={logout}>
-        <button type="submit" className={buttonClass("ghost", "sm")}>
-          Log out
-        </button>
-      </form>
+      {user.role === "ADMIN" && (
+        <Link href="/admin" className="hidden rounded-md px-3 py-2 text-sm font-medium text-ink-300 hover:text-white md:block">
+          Admin
+        </Link>
+      )}
+      <Link
+        href="/dashboard"
+        className="hidden items-center gap-1.5 rounded-md px-3 py-2 text-sm font-medium text-ink-200 hover:text-white sm:flex"
+      >
+        Dashboard
+        <CountBubble count={count} label={`${count} waiting on you`} />
+      </Link>
+      <UserMenu username={user.username} isAdmin={user.role === "ADMIN"} count={count} />
     </>
   );
 }

@@ -1,4 +1,4 @@
-import { rateMatch, type RatingSystem, type Score } from "@/lib/rating";
+import { DEFAULT_RATING, rateMatch, type RatingSystem, type Score } from "@/lib/rating";
 
 /**
  * Competitors are listed as "in placement" (unranked) until they have
@@ -19,6 +19,21 @@ export interface EntryStats {
   draws: number;
   streak: number;
   lastMatchAt: Date | null;
+}
+
+/** Where every ladder entry starts. Mirrors the LadderEntry column defaults. */
+export function initialEntryStats(): EntryStats {
+  return {
+    rating: DEFAULT_RATING.rating,
+    ratingDeviation: DEFAULT_RATING.rd,
+    volatility: DEFAULT_RATING.volatility,
+    peakRating: DEFAULT_RATING.rating,
+    wins: 0,
+    losses: 0,
+    draws: 0,
+    streak: 0,
+    lastMatchAt: null,
+  };
 }
 
 export function gamesPlayed(entry: Pick<EntryStats, "wins" | "losses" | "draws">): number {
@@ -121,4 +136,54 @@ export function rankEntries<T extends Pick<EntryStats, "rating" | "wins" | "loss
     ...ranked.map((entry, i) => ({ entry, rank: i + 1 })),
     ...placement.map((entry) => ({ entry, rank: null })),
   ];
+}
+
+export interface ReplayMatch {
+  id: string;
+  homeEntryId: string;
+  awayEntryId: string;
+  result: MatchResult;
+  playedAt: Date;
+}
+
+export interface ReplayedRatings {
+  homeRatingBefore: number;
+  homeRatingAfter: number;
+  awayRatingBefore: number;
+  awayRatingAfter: number;
+}
+
+/**
+ * Rebuilds a ladder from scratch by playing its completed matches back in the
+ * order they finished. Staff use this when they overturn or void a result that
+ * later matches were rated on top of: every entry ends up exactly where it
+ * would be had the match been decided that way in the first place.
+ *
+ * `entryIds` lists every entry on the ladder, so entries whose matches were
+ * all voided are reset too.
+ */
+export function replayLadder(
+  system: RatingSystem,
+  entryIds: Iterable<string>,
+  matches: ReplayMatch[],
+): { entries: Map<string, EntryStats>; matches: Map<string, ReplayedRatings> } {
+  const entries = new Map<string, EntryStats>();
+  for (const id of entryIds) entries.set(id, initialEntryStats());
+  const stats = (id: string) => entries.get(id) ?? initialEntryStats();
+
+  const ratings = new Map<string, ReplayedRatings>();
+  for (const match of matches) {
+    const home = stats(match.homeEntryId);
+    const away = stats(match.awayEntryId);
+    const after = applyMatchResult(system, home, away, match.result, match.playedAt);
+    entries.set(match.homeEntryId, after.home);
+    entries.set(match.awayEntryId, after.away);
+    ratings.set(match.id, {
+      homeRatingBefore: home.rating,
+      homeRatingAfter: after.home.rating,
+      awayRatingBefore: away.rating,
+      awayRatingAfter: after.away.rating,
+    });
+  }
+  return { entries, matches: ratings };
 }

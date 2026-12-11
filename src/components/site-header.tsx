@@ -6,6 +6,8 @@ import { UserNav, UserNavFallback } from "./user-nav";
 
 export const NAV_ITEMS = [
   { href: "/games", label: "Games" },
+  { href: "/matchfinder", label: "Matchfinder" },
+  { href: "/find-team", label: "Find a team" },
   { href: "/tournaments", label: "Tournaments" },
   { href: "/news", label: "News" },
 ] as const;
@@ -23,7 +25,7 @@ export function SiteHeader() {
     <header className="sticky top-0 z-40 border-b border-ink-700/80 bg-ink-950/85 backdrop-blur-md">
       <Container className="flex h-16 items-center gap-4 md:gap-8">
         <Logo />
-        <nav aria-label="Main" className="hidden md:block">
+        <nav aria-label="Main" className="hidden lg:block">
           <Nav />
         </nav>
         <div className="ml-auto flex items-center gap-1 sm:gap-2">
@@ -33,8 +35,8 @@ export function SiteHeader() {
           </Suspense>
         </div>
       </Container>
-      <nav aria-label="Main" className="border-t border-ink-800 md:hidden">
-        <Container>
+      <nav aria-label="Main" className="border-t border-ink-800 lg:hidden">
+        <Container className="overflow-x-auto">
           <Nav />
         </Container>
       </nav>

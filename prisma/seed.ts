@@ -1,6 +1,8 @@
 /**
  * Fills the database with demo data: games, ladders, players, clans,
- * tournaments, news, and a couple of months of simulated ladder matches.
+ * tournaments, news, a couple of months of simulated ladder matches, and the
+ * live parts of the site: open and direct challenges, matches waiting on
+ * reports, disputes for staff, and team finder lists.
  *
  * Matches are played between competitors with a hidden "true skill" and run
  * through the same rating code the site uses, so the standings look like a
@@ -14,7 +16,8 @@ import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
 import { PrismaClient } from "../src/generated/prisma/client";
 import { hashPassword } from "../src/lib/auth/password";
 import { usernameKey } from "../src/lib/auth/validation";
-import { recordMatchResult } from "../src/lib/ladder/record";
+import { recalculateLadder, recordMatchResult } from "../src/lib/ladder/record";
+import { formTeams } from "../src/lib/teams/form";
 import type { MatchResult } from "../src/lib/ladder/results";
 import { eloExpectedScore } from "../src/lib/rating";
 
@@ -253,6 +256,12 @@ const COUNTRIES = ["US", "US", "US", "CA", "GB", "MX", "BR", "DE", "FR", "AU"];
 
 async function reset() {
   // Children first, so foreign keys never block a delete.
+  await db.disputeMessage.deleteMany();
+  await db.dispute.deleteMany();
+  await db.matchReport.deleteMany();
+  await db.challenge.deleteMany();
+  await db.teamSearch.deleteMany();
+  await db.clanInvite.deleteMany();
   await db.match.deleteMany();
   await db.tournamentEntry.deleteMany();
   await db.tournament.deleteMany();
@@ -305,6 +314,7 @@ async function seedClans(users: SeededUser[]) {
     const clan = await db.clan.create({
       data: {
         name,
+        nameKey: name.toLowerCase(),
         tag,
         ownerId: owner.id,
         description: `${name} — recruiting competitive players.`,
@@ -318,7 +328,7 @@ async function seedClans(users: SeededUser[]) {
       },
     });
     const skill = members.reduce((sum, m) => sum + m.skill, 0) / members.length + gaussian(0, 60);
-    clans.push({ ...clan, skill });
+    clans.push({ ...clan, skill, memberIds: members.map((m) => m.id), leaderId: owner.id });
   }
   return clans;
 }
@@ -351,7 +361,7 @@ async function playMatch(ladderId: string, home: Contender, away: Contender, all
       ladderId,
       homeEntryId: home.entryId,
       awayEntryId: away.entryId,
-      status: "ACCEPTED",
+      status: "SCHEDULED",
       bestOf: 3,
       scheduledAt: playedAt,
       createdAt: new Date(time - randInt(1, 48) * 60 * 60 * 1000),
@@ -399,12 +409,14 @@ async function seedGames(users: SeededUser[], clans: SeededClan[]) {
           slug: ladderSeed.slug,
           name: ladderSeed.name,
           teamSize: ladderSeed.teamSize,
+          rosterSize: ladderSeed.teamSize,
+          allowDraws: Boolean(ladderSeed.draws),
           ratingSystem: ladderSeed.ratingSystem ?? "GLICKO2",
           description: solo
             ? `Open ${game.name} ladder for solo players. Challenge anyone, report the result, climb the standings.`
             : `${ladderSeed.teamSize}v${ladderSeed.teamSize} ${game.name} ladder for clans. Bring a full roster and play best-of-three series.`,
           rules:
-            "Best of three. Both sides report the result after the match; if the reports disagree, the match goes to a dispute for staff review.",
+            "Series length is agreed in the challenge. Both sides report the result after the match; if the reports disagree, the match goes to staff for review. Disputes need evidence: a screenshot or clip of the final score.",
         },
       });
 
@@ -421,7 +433,8 @@ async function seedGames(users: SeededUser[], clans: SeededClan[]) {
           contenders.push({ entryId: entry.id, skill: player.skill, rating: entry.rating });
         }
       } else {
-        for (const clan of shuffle(clans).slice(0, randInt(7, 11))) {
+        const eligible = clans.filter((clan) => clan.memberIds.length >= ladderSeed.teamSize);
+        for (const clan of shuffle(eligible).slice(0, randInt(7, 11))) {
           const entry = await db.ladderEntry.create({
             data: { ladderId: ladder.id, clanId: clan.id, createdAt: daysAgo(randInt(60, 70)) },
           });
@@ -442,7 +455,8 @@ async function seedGames(users: SeededUser[], clans: SeededClan[]) {
           });
           const newcomer = { entryId: entry.id, skill: player.skill, rating: entry.rating };
           for (let i = randInt(1, 3); i > 0; i--) {
-            await playMatch(ladder.id, newcomer, pick(contenders), allowDraws, now.getTime() - i * 0.7 * DAY);
+            const time = now.getTime() - (i * 0.7 + random() * 0.2) * DAY;
+            await playMatch(ladder.id, newcomer, pick(contenders), allowDraws, time);
           }
         }
       }
@@ -605,14 +619,17 @@ async function seedNews(authorId: string) {
       ],
     },
     {
-      slug: "coming-soon-challenges-and-clans",
-      title: "Coming soon: challenges, clan pages and match reporting",
+      slug: "challenges-and-team-finder-are-live",
+      title: "New: anonymous challenges, the team finder and disputes",
       category: "UPDATE",
-      publishedAt: daysAgo(9),
-      excerpt: "What we're building next: challenge anyone on a ladder, clan rosters, and disputes reviewed by staff.",
+      publishedAt: new Date(now.getTime() - 6 * 60 * 60 * 1000),
+      excerpt:
+        "Post a challenge and only your skill level shows. No team? The team finder builds one for you. And staff now settle disputed matches.",
       body: [
-        "Next up: sending and accepting challenges from the ladder page, reporting results from both sides, and a dispute queue when reports disagree.",
-        "Clan pages are coming too, with rosters, captains and clan ladder records.",
+        "Every ladder now has a Matchfinder. Post an open challenge with a time and your game settings, and other players see only your skill level from 1 to 10, never your name. Your name appears once someone accepts. You can still challenge a player or clan directly from the standings, and they can accept or decline.",
+        "After a match, both sides report the result. If one side reports a loss, the match counts right away. If one side claims a win, the other has 24 hours to confirm or dispute it.",
+        "Looking for a clan? Every team ladder has a team finder. Add yourself, then tick 'willing to lead' or 'auto-join'. As soon as there's a leader and enough players, we create the team, enter it in the ladder, and put you on it. Clans can also invite players straight from the list.",
+        "If something goes wrong, open a dispute from the match page and attach a link to a screenshot or clip. Staff review the evidence and award the win, call a draw, or void the match.",
       ],
     },
   ];
@@ -624,6 +641,436 @@ async function seedNews(authorId: string) {
   }
 }
 
+
+// ---------------------------------------------------------------------------
+// Live activity: challenges, matches in flight, disputes, team finder lists
+// ---------------------------------------------------------------------------
+
+const CHALLENGE_NOTES = [
+  "All maps, standard settings.",
+  "Looking for a sweaty one. Comp rules.",
+  "First to 3 on each map.",
+  "Chill games, no mic needed.",
+  "Default competitive settings, crossplay on.",
+  null,
+  null,
+];
+
+async function seedActivity(users: SeededUser[], clans: SeededClan[]) {
+  const [demo] = users;
+  const voidClan = clans[0];
+  const ladders = await db.ladder.findMany({
+    include: {
+      game: { select: { slug: true } },
+      entries: { select: { id: true, userId: true, clanId: true } },
+    },
+  });
+  type SeedLadder = (typeof ladders)[number];
+  type SeedEntry = SeedLadder["entries"][number];
+
+  const ladder = (game: string, slug: string) => ladders.find((l) => l.game.slug === game && l.slug === slug)!;
+  const hours = (n: number) => new Date(now.getTime() + n * 60 * 60 * 1000);
+  const entryOf = (l: SeedLadder, userId: string) => l.entries.find((e) => e.userId === userId)!;
+  /** Who acts for an entry: the player, or the clan's leader. */
+  const managerOf = (entry: SeedEntry) => entry.userId ?? clans.find((c) => c.id === entry.clanId)!.leaderId;
+  /** Entries that don't involve the demo account, so demo can play staff on them. */
+  const others = (l: SeedLadder) => l.entries.filter((e) => e.userId !== demo.id && e.clanId !== voidClan.id);
+  const twoOthers = (l: SeedLadder) => {
+    const [home, away] = shuffle(others(l));
+    return { home, away };
+  };
+
+  // Open challenges: the anonymous board.
+  const boards: [string, string][] = [
+    ["call-of-duty", "1v1"],
+    ["call-of-duty", "4v4"],
+    ["ea-sports-fc", "1v1"],
+    ["rocket-league", "2v2"],
+    ["rocket-league", "3v3"],
+    ["fortnite", "1v1"],
+    ["valorant", "5v5"],
+    ["counter-strike-2", "5v5"],
+    ["nba-2k", "1v1"],
+    ["halo-infinite", "4v4"],
+    ["street-fighter-6", "1v1"],
+    ["tekken-8", "1v1"],
+  ];
+  for (const [game, slug] of boards) {
+    const target = ladder(game, slug);
+    for (const entry of shuffle(others(target)).slice(0, randInt(1, 3))) {
+      await db.challenge.create({
+        data: {
+          ladderId: target.id,
+          kind: "OPEN",
+          challengerEntryId: entry.id,
+          scheduledAt: hours(randInt(2, 72)),
+          bestOf: pick([1, 3, 3, 5]),
+          notes: pick(CHALLENGE_NOTES),
+          createdById: managerOf(entry),
+          createdAt: hours(-randInt(1, 20)),
+        },
+      });
+    }
+  }
+
+  const cod = ladder("call-of-duty", "1v1");
+  const fortnite = ladder("fortnite", "1v1");
+  const madden = ladder("madden-nfl", "1v1");
+  const sf6 = ladder("street-fighter-6", "1v1");
+  const demoCod = entryOf(cod, demo.id);
+  const demoFortnite = entryOf(fortnite, demo.id);
+  const demoMadden = entryOf(madden, demo.id);
+  const demoSf6 = entryOf(sf6, demo.id);
+
+  // The demo account's own open challenge, and direct challenges in both directions.
+  await db.challenge.create({
+    data: {
+      ladderId: cod.id,
+      kind: "OPEN",
+      challengerEntryId: demoCod.id,
+      scheduledAt: hours(26),
+      bestOf: 3,
+      notes: "Gunfight, all maps. Mic optional.",
+      createdById: demo.id,
+      createdAt: hours(-2),
+    },
+  });
+  const fortniteRival = pick(others(fortnite));
+  await db.challenge.create({
+    data: {
+      ladderId: fortnite.id,
+      kind: "DIRECT",
+      challengerEntryId: fortniteRival.id,
+      opponentEntryId: demoFortnite.id,
+      scheduledAt: hours(30),
+      bestOf: 3,
+      notes: "Build fights, first to 5 each round. Rematch from last week?",
+      createdById: managerOf(fortniteRival),
+      createdAt: hours(-3),
+    },
+  });
+  const maddenRival = pick(others(madden));
+  await db.challenge.create({
+    data: {
+      ladderId: madden.id,
+      kind: "DIRECT",
+      challengerEntryId: demoMadden.id,
+      opponentEntryId: maddenRival.id,
+      scheduledAt: hours(44),
+      bestOf: 1,
+      notes: "4-minute quarters, competitive settings.",
+      createdById: demo.id,
+      createdAt: hours(-1),
+    },
+  });
+  const voidLadder = ladders.find((l) => l.teamSize > 1 && l.entries.some((e) => e.clanId === voidClan.id));
+  if (voidLadder) {
+    const voidEntry = voidLadder.entries.find((e) => e.clanId === voidClan.id)!;
+    const callout = pick(others(voidLadder));
+    await db.challenge.create({
+      data: {
+        ladderId: voidLadder.id,
+        kind: "DIRECT",
+        challengerEntryId: callout.id,
+        opponentEntryId: voidEntry.id,
+        scheduledAt: hours(50),
+        bestOf: 5,
+        notes: "Saturday night, full rosters. Winner takes bragging rights.",
+        createdById: managerOf(callout),
+        createdAt: hours(-5),
+      },
+    });
+  }
+
+  /** A match set up by an accepted challenge. */
+  async function acceptedMatch(
+    l: SeedLadder,
+    home: SeedEntry,
+    away: SeedEntry,
+    scheduledAt: Date,
+    options: { kind?: string; bestOf?: number; notes?: string | null } = {},
+  ) {
+    const createdAt = new Date(scheduledAt.getTime() - randInt(6, 30) * 60 * 60 * 1000);
+    const match = await db.match.create({
+      data: {
+        ladderId: l.id,
+        homeEntryId: home.id,
+        awayEntryId: away.id,
+        status: "SCHEDULED",
+        scheduledAt,
+        bestOf: options.bestOf ?? 3,
+        createdAt,
+      },
+    });
+    await db.challenge.create({
+      data: {
+        ladderId: l.id,
+        kind: options.kind ?? "OPEN",
+        status: "ACCEPTED",
+        challengerEntryId: home.id,
+        opponentEntryId: away.id,
+        scheduledAt,
+        bestOf: options.bestOf ?? 3,
+        notes: options.notes ?? null,
+        createdById: managerOf(home),
+        respondedById: managerOf(away),
+        respondedAt: createdAt,
+        matchId: match.id,
+        createdAt: new Date(createdAt.getTime() - 2 * 60 * 60 * 1000),
+      },
+    });
+    return match;
+  }
+
+  async function report(matchId: string, entry: SeedEntry, outcome: string, scores: [number, number] | null, createdAt: Date) {
+    await db.matchReport.create({
+      data: {
+        matchId,
+        entryId: entry.id,
+        userId: managerOf(entry),
+        outcome,
+        ourScore: scores?.[0] ?? null,
+        theirScore: scores?.[1] ?? null,
+        createdAt,
+      },
+    });
+  }
+
+  // The demo account's matches in flight, one at each step.
+  await acceptedMatch(sf6, demoSf6, pick(others(sf6)), hours(20), { notes: "FT3, ranked rules." });
+  const codRival = pick(others(cod));
+  const confirmMe = await acceptedMatch(cod, codRival, demoCod, hours(-3), { notes: "Gunfight, any map." });
+  await report(confirmMe.id, codRival, "WIN", [2, 1], hours(-1));
+  const finalizeMe = await acceptedMatch(madden, demoMadden, pick(others(madden)), hours(-33), { kind: "DIRECT", bestOf: 1 });
+  await report(finalizeMe.id, demoMadden, "WIN", [28, 21], hours(-30));
+  await acceptedMatch(fortnite, pick(others(fortnite)), demoFortnite, hours(-2), { kind: "DIRECT" });
+
+  // Disputes waiting on staff. None involve the demo account, so demo can rule on them.
+  const rl = ladder("rocket-league", "3v3");
+  const conflict = twoOthers(rl);
+  const conflictMatch = await acceptedMatch(rl, conflict.home, conflict.away, hours(-6), { bestOf: 5 });
+  await report(conflictMatch.id, conflict.home, "WIN", [3, 2], hours(-5));
+  await report(conflictMatch.id, conflict.away, "WIN", [3, 1], hours(-4.5));
+  await db.match.update({ where: { id: conflictMatch.id }, data: { status: "DISPUTED" } });
+  await db.dispute.create({
+    data: {
+      matchId: conflictMatch.id,
+      reason: "CONFLICTING_REPORTS",
+      openedById: managerOf(conflict.away),
+      openedByEntryId: conflict.away.id,
+      createdAt: hours(-4.5),
+      messages: {
+        create: [
+          {
+            authorId: managerOf(conflict.home),
+            side: "HOME",
+            body: "We won game 5 in overtime. Final scoreboard is in the clip.",
+            evidenceUrl: "https://example.com/clips/rl-3v3-game5-overtime",
+            createdAt: hours(-4.3),
+          },
+          {
+            authorId: managerOf(conflict.away),
+            side: "AWAY",
+            body: "Their third player disconnected in game 4 and they forfeited the rest. We were 2-1 up, so it's 3-1 to us.",
+            evidenceUrl: "https://example.com/screenshots/rl-3v3-disconnect.png",
+            createdAt: hours(-4),
+          },
+        ],
+      },
+    },
+  });
+
+  const fc = ladder("ea-sports-fc", "1v1");
+  const noShow = twoOthers(fc);
+  const noShowMatch = await acceptedMatch(fc, noShow.home, noShow.away, hours(-26), { bestOf: 1 });
+  await db.match.update({ where: { id: noShowMatch.id }, data: { status: "DISPUTED" } });
+  await db.dispute.create({
+    data: {
+      matchId: noShowMatch.id,
+      reason: "NO_SHOW",
+      openedById: managerOf(noShow.home),
+      openedByEntryId: noShow.home.id,
+      createdAt: hours(-25),
+      messages: {
+        create: {
+          authorId: managerOf(noShow.home),
+          side: "HOME",
+          body: "Waited 25 minutes in the lobby and sent two invites. Opponent never showed.",
+          evidenceUrl: "https://example.com/screenshots/fc-lobby-timer.png",
+          createdAt: hours(-25),
+        },
+      },
+    },
+  });
+
+  // A completed result that one side says is wrong; it stands until staff rule.
+  const cs = ladder("counter-strike-2", "5v5");
+  const wrong = twoOthers(cs);
+  const wrongMatch = await acceptedMatch(cs, wrong.home, wrong.away, hours(-22));
+  await report(wrongMatch.id, wrong.away, "WIN", [2, 1], hours(-20));
+  await report(wrongMatch.id, wrong.home, "LOSS", [1, 2], hours(-19.5));
+  await recordMatchResult(db, { matchId: wrongMatch.id, result: "AWAY", homeScore: 1, awayScore: 2, playedAt: hours(-19.5) });
+  await db.dispute.create({
+    data: {
+      matchId: wrongMatch.id,
+      reason: "CHEATING",
+      openedById: managerOf(wrong.home),
+      openedByEntryId: wrong.home.id,
+      createdAt: hours(-18),
+      messages: {
+        create: [
+          {
+            authorId: managerOf(wrong.home),
+            side: "HOME",
+            body: "We confirmed the loss, then watched the demo back. Their AWPer is tracking players through smoke all of map 3.",
+            evidenceUrl: "https://example.com/clips/cs2-map3-smoke-tracking",
+            createdAt: hours(-18),
+          },
+          {
+            authorId: managerOf(wrong.away),
+            side: "AWAY",
+            body: "That's sound and a pre-aim on a common angle. Happy for staff to review the full demo.",
+            createdAt: hours(-15),
+          },
+        ],
+      },
+    },
+  });
+
+  // Rulings staff have already made.
+  const val = ladder("valorant", "1v1");
+  const upheld = twoOthers(val);
+  const upheldMatch = await acceptedMatch(val, upheld.home, upheld.away, hours(-80));
+  await report(upheldMatch.id, upheld.home, "LOSS", [0, 2], hours(-78));
+  await recordMatchResult(db, { matchId: upheldMatch.id, result: "AWAY", homeScore: 0, awayScore: 2, playedAt: hours(-78) });
+  const ruling = "Reviewed both clips. The flicks are fast but consistent with the player's history; no evidence of cheating. Result stands.";
+  await db.dispute.create({
+    data: {
+      matchId: upheldMatch.id,
+      reason: "CHEATING",
+      openedById: managerOf(upheld.home),
+      openedByEntryId: upheld.home.id,
+      status: "RESOLVED",
+      resolution: "UPHELD",
+      resolutionNote: ruling,
+      resolvedById: demo.id,
+      resolvedAt: hours(-60),
+      createdAt: hours(-76),
+      messages: {
+        create: {
+          authorId: managerOf(upheld.home),
+          side: "HOME",
+          body: "Some of these flicks look inhuman. Clip of round 9 attached.",
+          evidenceUrl: "https://example.com/clips/val-round9",
+          createdAt: hours(-76),
+        },
+      },
+    },
+  });
+  await db.match.update({ where: { id: upheldMatch.id }, data: { settledById: demo.id, settledAt: hours(-60), settlementNote: ruling } });
+
+  const halo = ladder("halo-infinite", "4v4");
+  const voided = twoOthers(halo);
+  const voidedMatch = await acceptedMatch(halo, voided.home, voided.away, hours(-100));
+  const voidNote = "Neither team was ready at the agreed time and both asked to call it off. Voided; no rating change.";
+  await db.match.update({
+    where: { id: voidedMatch.id },
+    data: { status: "VOIDED", settledById: demo.id, settledAt: hours(-90), settlementNote: voidNote },
+  });
+  await db.dispute.create({
+    data: {
+      matchId: voidedMatch.id,
+      reason: "NO_SHOW",
+      openedById: managerOf(voided.home),
+      openedByEntryId: voided.home.id,
+      status: "RESOLVED",
+      resolution: "VOID",
+      resolutionNote: voidNote,
+      resolvedById: demo.id,
+      resolvedAt: hours(-90),
+      createdAt: hours(-98),
+    },
+  });
+
+  // Matches that have stalled: nobody reported, or a claim nobody answered.
+  const tekken = ladder("tekken-8", "1v1");
+  const stale = twoOthers(tekken);
+  await acceptedMatch(tekken, stale.home, stale.away, hours(-75));
+  const nba = ladder("nba-2k", "1v1");
+  const silent = twoOthers(nba);
+  const silentMatch = await acceptedMatch(nba, silent.home, silent.away, hours(-40), { bestOf: 1 });
+  await report(silentMatch.id, silent.home, "WIN", [88, 79], hours(-38));
+
+  // Team finder lists, from players who aren't in a clan.
+  const inClans = new Set(clans.flatMap((c) => c.memberIds));
+  const free = shuffle(users.filter((u) => u.id !== demo.id && !inClans.has(u.id)));
+  const lists: { game: string; slug: string; posts: { lead?: boolean; auto?: boolean; note?: string }[] }[] = [
+    {
+      game: "call-of-duty",
+      slug: "4v4",
+      posts: [
+        { lead: true, auto: true, note: "Hardpoint main, can IGL. On most evenings EST." },
+        { auto: true, note: "AR/SMG flex, mic always." },
+        { auto: true },
+        { note: "Sniper looking for a serious team to join." },
+      ],
+    },
+    {
+      game: "rocket-league",
+      slug: "3v3",
+      posts: [{ auto: true, note: "Champ 2, happy to rotate third man." }, { auto: true }],
+    },
+    {
+      game: "valorant",
+      slug: "5v5",
+      posts: [
+        { lead: true, note: "Immortal IGL, want a team that reviews VODs." },
+        { auto: true, note: "Controller main." },
+        { note: "Duelist, weekends only." },
+      ],
+    },
+    { game: "halo-infinite", slug: "4v4", posts: [{ auto: true, note: "Objective player, any role." }] },
+  ];
+  let next = 0;
+  for (const list of lists) {
+    const target = ladder(list.game, list.slug);
+    for (const [i, post] of list.posts.entries()) {
+      await db.teamSearch.create({
+        data: {
+          ladderId: target.id,
+          userId: free[next++].id,
+          willingToLead: Boolean(post.lead),
+          autoJoin: Boolean(post.auto),
+          note: post.note ?? null,
+          createdAt: hours(-48 + i * 6),
+        },
+      });
+    }
+    // None of these lists is complete yet, so this forms nothing; it just double-checks.
+    await db.$transaction((tx) => formTeams(tx, target.id));
+  }
+
+  // Clan invites in both directions for the demo account.
+  await db.clanInvite.create({
+    data: { clanId: clans[1].id, userId: demo.id, invitedById: clans[1].leaderId, createdAt: hours(-8) },
+  });
+  await db.clanInvite.create({
+    data: { clanId: voidClan.id, userId: free[next++].id, invitedById: demo.id, createdAt: hours(-26) },
+  });
+}
+
+/**
+ * Replays every ladder from its match history. Seeded matches aren't all
+ * recorded in time order, so this lines the stored ratings up with what
+ * staff tools will compute later.
+ */
+async function settleRatings() {
+  const ladders = await db.ladder.findMany({ select: { id: true } });
+  for (const { id } of ladders) {
+    await db.$transaction((tx) => recalculateLadder(tx, id), { timeout: 60_000 });
+  }
+}
+
 async function main() {
   const started = Date.now();
   await reset();
@@ -632,10 +1079,17 @@ async function main() {
   await seedGames(users, clans);
   await seedTournaments(users, clans);
   await seedNews(users[0].id);
+  await seedActivity(users, clans);
+  await settleRatings();
 
-  const [matches, entries] = await Promise.all([db.match.count(), db.ladderEntry.count()]);
+  const [matches, entries, challenges, disputes] = await Promise.all([
+    db.match.count(),
+    db.ladderEntry.count(),
+    db.challenge.count({ where: { status: "PENDING" } }),
+    db.dispute.count({ where: { status: "OPEN" } }),
+  ]);
   console.log(
-    `Seeded ${users.length} players, ${clans.length} clans, ${GAMES.length} games, ${entries} ladder entries and ${matches} matches in ${((Date.now() - started) / 1000).toFixed(1)}s.`,
+    `Seeded ${users.length} players, ${clans.length} clans, ${GAMES.length} games, ${entries} ladder entries, ${matches} matches, ${challenges} open challenges and ${disputes} open disputes in ${((Date.now() - started) / 1000).toFixed(1)}s.`,
   );
   console.log('Sign in as "demo" with password "password123".');
 }

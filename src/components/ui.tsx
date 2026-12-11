@@ -7,13 +7,15 @@ export const buttonStyles = {
   primary: "bg-brand-500 text-ink-950 hover:bg-brand-400",
   secondary: "border border-ink-600 bg-ink-800/60 text-ink-100 hover:border-ink-500 hover:bg-ink-700/70",
   ghost: "text-ink-200 hover:bg-ink-800 hover:text-white",
+  danger: "border border-loss/40 bg-loss/10 text-loss hover:border-loss/60 hover:bg-loss/20",
+  xs: "h-8 px-3 text-xs",
   sm: "h-9 px-3.5 text-sm",
   md: "h-11 px-5 text-sm",
   lg: "h-12 px-6 text-base",
 };
 
-type Variant = "primary" | "secondary" | "ghost";
-type Size = "sm" | "md" | "lg";
+export type Variant = "primary" | "secondary" | "ghost" | "danger";
+export type Size = "xs" | "sm" | "md" | "lg";
 
 export function buttonClass(variant: Variant = "primary", size: Size = "md", extra = "") {
   return `${buttonStyles.base} ${buttonStyles[variant]} ${buttonStyles[size]} ${extra}`;
@@ -120,5 +122,35 @@ export function TextLink({ className = "", ...props }: ComponentProps<typeof Lin
       {...props}
       className={`text-sm font-semibold text-brand-400 transition-colors hover:text-brand-300 ${className}`}
     />
+  );
+}
+
+/** A short line shown when a list or section has nothing in it. */
+export function EmptyState({ children, className = "" }: { children: ReactNode; className?: string }) {
+  return <p className={`px-5 py-8 text-center text-sm text-ink-400 ${className}`}>{children}</p>;
+}
+
+/** Info, success or warning box for page-level messages. */
+export function Notice({
+  tone = "info",
+  title,
+  children,
+  className = "",
+}: {
+  tone?: "info" | "success" | "warning";
+  title?: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  const tones = {
+    info: "border-sky-400/30 bg-sky-400/10 text-sky-100",
+    success: "border-win/30 bg-win/10 text-emerald-100",
+    warning: "border-amber-400/30 bg-amber-400/10 text-amber-100",
+  };
+  return (
+    <div className={`rounded-xl border px-4 py-3 text-sm leading-6 ${tones[tone]} ${className}`}>
+      {title && <p className="font-semibold text-white">{title}</p>}
+      {children}
+    </div>
   );
 }

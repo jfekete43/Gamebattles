@@ -42,6 +42,9 @@ export interface LadderDetail {
   slug: string;
   name: string;
   teamSize: number;
+  /** Players a team needs; 1 on solo ladders. */
+  rosterSize: number;
+  allowDraws: boolean;
   platform: string | null;
   ratingSystem: string;
   description: string | null;
@@ -129,6 +132,8 @@ export async function getLadder(gameSlug: string, ladderSlug: string): Promise<L
     slug: ladder.slug,
     name: ladder.name,
     teamSize: ladder.teamSize,
+    rosterSize: ladder.rosterSize,
+    allowDraws: ladder.allowDraws,
     platform: ladder.platform,
     ratingSystem: ladder.ratingSystem,
     description: ladder.description,

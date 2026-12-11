@@ -8,7 +8,7 @@ type NavItem = { href: string; label: string };
 /** The nav list itself. With no pathname nothing is highlighted (used as the static fallback). */
 export function NavList({ items, pathname }: { items: readonly NavItem[]; pathname: string | null }) {
   return (
-    <ul className="flex items-center gap-1">
+    <ul className="flex items-center gap-1 whitespace-nowrap">
       {items.map(({ href, label }) => {
         const active = pathname !== null && (pathname === href || pathname.startsWith(`${href}/`));
         return (

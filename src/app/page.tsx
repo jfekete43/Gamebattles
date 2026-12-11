@@ -98,11 +98,11 @@ async function HeroActions() {
   if (!user) return <SignedOutActions />;
   return (
     <>
-      <ButtonLink href="/games" size="lg">
-        Find a ladder
+      <ButtonLink href="/matchfinder" size="lg">
+        Find a match
       </ButtonLink>
-      <ButtonLink href="/tournaments" variant="secondary" size="lg">
-        Upcoming tournaments
+      <ButtonLink href="/dashboard" variant="secondary" size="lg">
+        Your dashboard
       </ButtonLink>
     </>
   );
@@ -198,12 +198,12 @@ const STEPS = [
     body: "Sign up free in under a minute. One account covers every game and platform.",
   },
   {
-    title: "Join a ladder or a clan",
-    body: "Play solo on 1v1 ladders, or team up with a clan for 2v2 through 5v5.",
+    title: "Join a ladder or a team",
+    body: "Play solo on 1v1 ladders, bring your clan, or let the team finder put a squad together for you.",
   },
   {
-    title: "Play, report, climb",
-    body: "Challenge anyone on your ladder. Your rating moves the moment a result is confirmed.",
+    title: "Challenge, report, climb",
+    body: "Post an anonymous challenge or call out a rival directly. Report the result and your rating moves. Staff settle any disputes.",
   },
 ];
 

@@ -6,7 +6,7 @@ import { GameMark } from "./ui";
 
 function SideName({ side, won }: { side: MatchSide; won: boolean }) {
   return (
-    <span className={`truncate ${won ? "font-semibold text-white" : "text-ink-300"}`}>
+    <span className={`truncate group-hover:underline group-hover:decoration-ink-600 ${won ? "font-semibold text-white" : "text-ink-300"}`}>
       {side.tag && <span className="mr-1 text-ink-400">[{side.tag}]</span>}
       {side.name}
     </span>
@@ -32,7 +32,7 @@ export function MatchResultItem({ match, showGame = true }: { match: MatchResult
   return (
     <li className="flex items-center gap-3 px-5 py-3">
       {showGame && <GameMark shortName={match.game.shortName} accentColor={match.game.accentColor} size="sm" />}
-      <div className="min-w-0 flex-1">
+      <Link href={`/matches/${match.id}`} className="group min-w-0 flex-1">
         <div className="flex items-center gap-2 text-sm">
           <SideName side={first} won={!draw} />
           <Change side={first} />
@@ -42,7 +42,7 @@ export function MatchResultItem({ match, showGame = true }: { match: MatchResult
           <SideName side={second} won={false} />
           <Change side={second} />
         </div>
-      </div>
+      </Link>
       <div className="shrink-0 text-right">
         {first.score !== null && second.score !== null && (
           <p className="font-mono text-sm font-semibold text-white tabular-nums">

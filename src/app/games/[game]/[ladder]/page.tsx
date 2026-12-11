@@ -4,19 +4,10 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { LocalTime } from "@/components/local-time";
 import { MatchResultItem } from "@/components/match-result";
-import { SubmitButton } from "@/components/submit-button";
-import { Badge, ButtonLink, Container, GameMark, Panel, TextLink } from "@/components/ui";
-import { getCurrentUser } from "@/lib/auth/session";
-import { getLadder, type LadderDetail, type StandingRow } from "@/lib/data/ladders";
-import { joinLadder } from "@/lib/ladder/actions";
-import {
-  formatNumber,
-  formatRating,
-  formatStreak,
-  RATING_SYSTEM_LABELS,
-  teamFormat,
-  winRate,
-} from "@/lib/format";
+import { LadderHeader, ladderPath } from "@/components/ladder-header";
+import { Container, Panel, TextLink } from "@/components/ui";
+import { getLadder, type StandingRow } from "@/lib/data/ladders";
+import { formatRating, formatStreak, winRate } from "@/lib/format";
 
 type Props = PageProps<"/games/[game]/[ladder]">;
 
@@ -39,54 +30,11 @@ async function LadderView({ params }: Pick<Props, "params">) {
   const ladder = await getLadder(game, ladderSlug);
   if (!ladder) notFound();
 
-  const ranked = ladder.standings.filter((row) => row.rank !== null);
-  const hasDraws = ladder.standings.some((row) => row.draws > 0);
-  const solo = ladder.teamSize === 1;
+  const hasDraws = ladder.allowDraws || ladder.standings.some((row) => row.draws > 0);
 
   return (
     <>
-      <section className="border-b border-ink-800 bg-ink-900/40">
-        <Container className="py-8 sm:py-10">
-          <nav aria-label="Breadcrumb" className="mb-5 text-sm text-ink-400">
-            <Link href="/games" className="hover:text-white">
-              Games
-            </Link>{" "}
-            /{" "}
-            <Link href={`/games/${ladder.game.slug}`} className="hover:text-white">
-              {ladder.game.name}
-            </Link>{" "}
-            / <span className="text-ink-200">{ladder.name}</span>
-          </nav>
-
-          <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
-            <div className="flex items-center gap-4">
-              <GameMark shortName={ladder.game.shortName} accentColor={ladder.game.accentColor} size="lg" />
-              <div>
-                <p className="text-sm text-ink-400">{ladder.game.name}</p>
-                <h1 className="font-display text-3xl font-bold text-white sm:text-4xl">{ladder.name}</h1>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  <Badge>{teamFormat(ladder.teamSize)}</Badge>
-                  <Badge>{solo ? "Solo" : "Clans"}</Badge>
-                  <Badge>{ladder.platform ?? "Cross-play"}</Badge>
-                  <Badge>{RATING_SYSTEM_LABELS[ladder.ratingSystem] ?? ladder.ratingSystem} rating</Badge>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-              <dl className="flex gap-6 text-sm">
-                <Stat label={solo ? "Players" : "Clans"} value={formatNumber(ladder.standings.length)} />
-                <Stat label="Ranked" value={formatNumber(ranked.length)} />
-                <Stat label="Matches" value={formatNumber(ladder.matchCount)} />
-              </dl>
-              <Suspense fallback={<div className="h-11 w-36 rounded-lg bg-ink-800" />}>
-                <Membership ladder={ladder} />
-              </Suspense>
-            </div>
-          </div>
-          {ladder.description && <p className="mt-5 max-w-3xl text-sm leading-6 text-ink-400">{ladder.description}</p>}
-        </Container>
-      </section>
+      <LadderHeader ladder={ladder} tab="standings" />
 
       <Container className="grid gap-6 py-10 lg:grid-cols-[minmax(0,1fr)_340px]">
         <section aria-labelledby="standings-heading" className="min-w-0">
@@ -98,7 +46,12 @@ async function LadderView({ params }: Pick<Props, "params">) {
               Unranked until {ladder.placementMatches} placement matches are played
             </p>
           </div>
-          <StandingsTable rows={ladder.standings} showDraws={hasDraws} placementMatches={ladder.placementMatches} />
+          <StandingsTable
+            rows={ladder.standings}
+            showDraws={hasDraws}
+            placementMatches={ladder.placementMatches}
+            challengeHref={(entryId) => `${ladderPath(ladder, "matchfinder")}?opponent=${entryId}#post`}
+          />
         </section>
 
         <aside className="space-y-6">
@@ -143,62 +96,18 @@ async function LadderView({ params }: Pick<Props, "params">) {
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <dt className="text-xs text-ink-500">{label}</dt>
-      <dd className="font-display text-2xl font-bold text-white tabular-nums">{value}</dd>
-    </div>
-  );
-}
-
-/** Join button, or the signed-in player's place on the ladder. Reads the session. */
-async function Membership({ ladder }: { ladder: LadderDetail }) {
-  if (ladder.teamSize > 1) {
-    return (
-      <p className="max-w-56 rounded-lg border border-ink-700 bg-ink-850 px-3 py-2 text-xs leading-5 text-ink-400">
-        Clans enter this ladder. Clan sign-up opens with clan pages, coming soon.
-      </p>
-    );
-  }
-
-  const user = await getCurrentUser();
-  if (!user) {
-    const here = `/games/${ladder.game.slug}/${ladder.slug}`;
-    return <ButtonLink href={`/login?next=${encodeURIComponent(here)}`}>Log in to join</ButtonLink>;
-  }
-
-  const mine = ladder.standings.find((row) => row.userId === user.id);
-  if (mine) {
-    return (
-      <div className="rounded-lg border border-brand-500/30 bg-brand-500/10 px-4 py-2 text-sm">
-        <p className="text-xs text-brand-300">You&apos;re on this ladder</p>
-        <p className="font-semibold text-white">
-          {mine.rank ? `Rank #${mine.rank}` : `Placement ${mine.gamesPlayed}/${ladder.placementMatches}`} ·{" "}
-          <span className="font-mono">{formatRating(mine.rating)}</span>
-        </p>
-      </div>
-    );
-  }
-
-  return (
-    <form action={joinLadder}>
-      <input type="hidden" name="ladderId" value={ladder.id} />
-      <SubmitButton pendingText="Joining…">Join ladder</SubmitButton>
-    </form>
-  );
-}
-
 const MEDALS: Record<number, string> = { 1: "text-amber-300", 2: "text-slate-300", 3: "text-orange-400" };
 
 function StandingsTable({
   rows,
   showDraws,
   placementMatches,
+  challengeHref,
 }: {
   rows: StandingRow[];
   showDraws: boolean;
   placementMatches: number;
+  challengeHref: (entryId: string) => string;
 }) {
   if (rows.length === 0) {
     return (
@@ -241,6 +150,9 @@ function StandingsTable({
             </th>
             <th scope="col" className="hidden px-4 py-3 text-right font-semibold md:table-cell">
               Last match
+            </th>
+            <th scope="col" className="px-4 py-3">
+              <span className="sr-only">Challenge</span>
             </th>
           </tr>
         </thead>
@@ -297,6 +209,14 @@ function StandingsTable({
                 </td>
                 <td className="hidden px-4 py-3 text-right text-xs text-ink-400 md:table-cell">
                   {row.lastMatchAt ? <LocalTime date={row.lastMatchAt} mode="relative" /> : "–"}
+                </td>
+                <td className="px-4 py-2 text-right">
+                  <Link
+                    href={challengeHref(row.entryId)}
+                    className="rounded-md px-2 py-1 text-xs font-semibold text-brand-400 transition-colors hover:bg-brand-500/10 hover:text-brand-300"
+                  >
+                    Challenge<span className="sr-only"> {row.name}</span>
+                  </Link>
                 </td>
               </tr>
             );

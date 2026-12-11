@@ -31,12 +31,22 @@ model User {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  sessions          Session[]
-  ownedClans        Clan[]            @relation("ClanOwner")
-  clanMemberships   ClanMember[]
-  ladderEntries     LadderEntry[]
-  tournamentEntries TournamentEntry[]
-  newsPosts         NewsPost[]
+  sessions           Session[]
+  ownedClans         Clan[]            @relation("ClanOwner")
+  clanMemberships    ClanMember[]
+  ladderEntries      LadderEntry[]
+  tournamentEntries  TournamentEntry[]
+  newsPosts          NewsPost[]
+  challengesCreated  Challenge[]       @relation("ChallengeCreatedBy")
+  challengesAnswered Challenge[]       @relation("ChallengeRespondedBy")
+  matchReports       MatchReport[]
+  matchesSettled     Match[]           @relation("MatchSettledBy")
+  disputesOpened     Dispute[]         @relation("DisputeOpenedBy")
+  disputesResolved   Dispute[]         @relation("DisputeResolvedBy")
+  disputeMessages    DisputeMessage[]
+  teamSearches       TeamSearch[]
+  clanInvites        ClanInvite[]      @relation("ClanInviteUser")
+  clanInvitesSent    ClanInvite[]      @relation("ClanInviteSentBy")
 }
 
 model Session {
@@ -82,13 +92,20 @@ model Ladder {
   platform     String?
   /// One of: GLICKO2, ELO
   ratingSystem String   @default("GLICKO2")
+  /// Players a team needs on this ladder (set by admins). The team finder forms
+  /// teams of exactly this size, and a clan needs at least this many members
+  /// to enter. Always 1 on solo ladders.
+  rosterSize   Int      @default(1)
+  allowDraws   Boolean  @default(false)
   description  String?
   rules        String?
   active       Boolean  @default(true)
   createdAt    DateTime @default(now())
 
-  entries LadderEntry[]
-  matches Match[]
+  entries      LadderEntry[]
+  matches      Match[]
+  challenges   Challenge[]
+  teamSearches TeamSearch[]
 
   @@unique([gameId, slug])
 }
@@ -96,16 +113,21 @@ model Ladder {
 model Clan {
   id          String   @id @default(cuid())
   name        String   @unique
+  /// Lower-cased name, so "Void Runners" and "void runners" can't both exist.
+  nameKey     String   @unique
   /// Short tag shown next to names, e.g. "VOID".
   tag         String   @unique
   description String?
   ownerId     String
   owner       User     @relation("ClanOwner", fields: [ownerId], references: [id])
+  /// Created automatically by the team finder rather than by a player.
+  autoFormed  Boolean  @default(false)
   createdAt   DateTime @default(now())
 
   members           ClanMember[]
   ladderEntries     LadderEntry[]
   tournamentEntries TournamentEntry[]
+  invites           ClanInvite[]
 }
 
 model ClanMember {
@@ -119,6 +141,24 @@ model ClanMember {
 
   @@id([clanId, userId])
   @@index([userId])
+}
+
+/// An invitation to join a clan, typically sent to a player on a team finder list.
+model ClanInvite {
+  id          String    @id @default(cuid())
+  clanId      String
+  clan        Clan      @relation(fields: [clanId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User      @relation("ClanInviteUser", fields: [userId], references: [id], onDelete: Cascade)
+  invitedById String
+  invitedBy   User      @relation("ClanInviteSentBy", fields: [invitedById], references: [id], onDelete: Cascade)
+  /// One of: PENDING, ACCEPTED, DECLINED, CANCELLED
+  status      String    @default("PENDING")
+  createdAt   DateTime  @default(now())
+  respondedAt DateTime?
+
+  @@index([userId, status])
+  @@index([clanId, status])
 }
 
 /// A competitor on one ladder: a player on solo ladders, a clan on team ladders.
@@ -144,8 +184,12 @@ model LadderEntry {
   lastMatchAt     DateTime?
   createdAt       DateTime  @default(now())
 
-  homeMatches Match[] @relation("HomeEntry")
-  awayMatches Match[] @relation("AwayEntry")
+  homeMatches        Match[]       @relation("HomeEntry")
+  awayMatches        Match[]       @relation("AwayEntry")
+  challengesSent     Challenge[]   @relation("ChallengeChallenger")
+  challengesReceived Challenge[]   @relation("ChallengeOpponent")
+  matchReports       MatchReport[]
+  disputesOpened     Dispute[]
 
   @@unique([ladderId, userId])
   @@unique([ladderId, clanId])
@@ -160,8 +204,8 @@ model Match {
   homeEntry   LadderEntry @relation("HomeEntry", fields: [homeEntryId], references: [id], onDelete: Cascade)
   awayEntryId String
   awayEntry   LadderEntry @relation("AwayEntry", fields: [awayEntryId], references: [id], onDelete: Cascade)
-  /// One of: PENDING, ACCEPTED, DISPUTED, COMPLETED, CANCELLED
-  status      String      @default("PENDING")
+  /// One of: SCHEDULED, DISPUTED, COMPLETED, VOIDED, CANCELLED
+  status      String      @default("SCHEDULED")
   scheduledAt DateTime?
   bestOf      Int         @default(1)
   homeScore   Int?
@@ -177,8 +221,142 @@ model Match {
   completedAt DateTime?
   createdAt   DateTime  @default(now())
 
+  /// Set when staff decide the match by hand (award a win, or void it).
+  settledById    String?
+  settledBy      User?     @relation("MatchSettledBy", fields: [settledById], references: [id], onDelete: SetNull)
+  settledAt      DateTime?
+  settlementNote String?
+
+  challenge Challenge?
+  reports   MatchReport[]
+  dispute   Dispute?
+
   @@index([ladderId, completedAt])
   @@index([status, completedAt])
+  @@index([homeEntryId, status])
+  @@index([awayEntryId, status])
+}
+
+/// A request to play. OPEN challenges are posted to the ladder's matchfinder
+/// without the poster's name (only their skill level shows) and anyone on the
+/// ladder can accept. DIRECT challenges go to one opponent, who accepts or
+/// declines. Accepting creates the match.
+model Challenge {
+  id                String       @id @default(cuid())
+  ladderId          String
+  ladder            Ladder       @relation(fields: [ladderId], references: [id], onDelete: Cascade)
+  /// One of: OPEN, DIRECT
+  kind              String
+  /// One of: PENDING, ACCEPTED, DECLINED, CANCELLED. A pending challenge
+  /// expires on its own once its start time has passed (see src/lib/constants.ts).
+  status            String       @default("PENDING")
+  challengerEntryId String
+  challengerEntry   LadderEntry  @relation("ChallengeChallenger", fields: [challengerEntryId], references: [id], onDelete: Cascade)
+  /// The challenged side of a DIRECT challenge, or whoever accepted an OPEN one.
+  opponentEntryId   String?
+  opponentEntry     LadderEntry? @relation("ChallengeOpponent", fields: [opponentEntryId], references: [id], onDelete: Cascade)
+  scheduledAt       DateTime
+  bestOf            Int          @default(3)
+  /// Game settings: modes, maps, rules.
+  notes             String?
+  createdById       String
+  createdBy         User         @relation("ChallengeCreatedBy", fields: [createdById], references: [id], onDelete: Cascade)
+  respondedById     String?
+  respondedBy       User?        @relation("ChallengeRespondedBy", fields: [respondedById], references: [id], onDelete: SetNull)
+  respondedAt       DateTime?
+  matchId           String?      @unique
+  match             Match?       @relation(fields: [matchId], references: [id], onDelete: SetNull)
+  createdAt         DateTime     @default(now())
+
+  @@index([ladderId, status, scheduledAt])
+  @@index([challengerEntryId, status])
+  @@index([opponentEntryId, status])
+}
+
+/// One side's account of a match result. A match completes when the two
+/// reports agree or one side reports a loss; reports that contradict each
+/// other open a dispute.
+model MatchReport {
+  id         String      @id @default(cuid())
+  matchId    String
+  match      Match       @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  entryId    String
+  entry      LadderEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// The reporting side's result. One of: WIN, LOSS, DRAW
+  outcome    String
+  /// Series score from the reporting side's point of view, if given.
+  ourScore   Int?
+  theirScore Int?
+  createdAt  DateTime    @default(now())
+
+  @@unique([matchId, entryId])
+}
+
+/// A match under staff review. Either side can open one and add evidence;
+/// staff settle it by awarding a win, calling a draw, voiding the match, or
+/// upholding the recorded result.
+model Dispute {
+  id              String      @id @default(cuid())
+  matchId         String      @unique
+  match           Match       @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  /// One of: CONFLICTING_REPORTS, WRONG_RESULT, NO_SHOW, CHEATING, OTHER
+  reason          String
+  /// One of: OPEN, RESOLVED
+  status          String      @default("OPEN")
+  openedById      String
+  openedBy        User        @relation("DisputeOpenedBy", fields: [openedById], references: [id], onDelete: Cascade)
+  openedByEntryId String
+  openedByEntry   LadderEntry @relation(fields: [openedByEntryId], references: [id], onDelete: Cascade)
+  /// One of: HOME_WIN, AWAY_WIN, DRAW, VOID, UPHELD
+  resolution      String?
+  resolutionNote  String?
+  resolvedById    String?
+  resolvedBy      User?       @relation("DisputeResolvedBy", fields: [resolvedById], references: [id], onDelete: SetNull)
+  resolvedAt      DateTime?
+  createdAt       DateTime    @default(now())
+
+  messages DisputeMessage[]
+
+  @@index([status, createdAt])
+}
+
+/// A statement or piece of evidence in a dispute, from either side or staff.
+model DisputeMessage {
+  id          String   @id @default(cuid())
+  disputeId   String
+  dispute     Dispute  @relation(fields: [disputeId], references: [id], onDelete: Cascade)
+  authorId    String
+  author      User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  /// Who the author wrote for. One of: HOME, AWAY, STAFF
+  side        String
+  body        String
+  /// Link to a screenshot or video clip.
+  evidenceUrl String?
+  createdAt   DateTime @default(now())
+
+  @@index([disputeId, createdAt])
+}
+
+/// A player on a team ladder's team finder ("looking for a clan"). When the
+/// list holds one player willing to lead and enough players willing to be
+/// placed automatically, a clan is created for them and entered in the ladder.
+model TeamSearch {
+  id            String   @id @default(cuid())
+  ladderId      String
+  ladder        Ladder   @relation(fields: [ladderId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  willingToLead Boolean  @default(false)
+  autoJoin      Boolean  @default(false)
+  note          String?
+  /// Place in the queue; teams are filled first come, first served.
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([ladderId, userId])
+  @@index([ladderId, createdAt])
 }
 
 model Tournament {
