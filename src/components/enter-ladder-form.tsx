@@ -5,8 +5,8 @@ import { enterLadder } from "@/lib/clans/actions";
 import { buttonClass } from "./ui";
 
 /**
- * Enters a clan in a team ladder. Either the ladder is fixed and the user
- * picks one of their clans, or the clan is fixed and they pick a ladder.
+ * Enters a team in a team ladder. Either the ladder is fixed and the user
+ * picks one of their teams, or the team is fixed and they pick a ladder.
  */
 export function EnterLadderForm({
   fixed,

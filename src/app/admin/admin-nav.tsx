@@ -6,7 +6,8 @@ import { Suspense } from "react";
 
 const ITEMS = [
   { href: "/admin", label: "Disputes & matches" },
-  { href: "/admin/ladders", label: "Ladders" },
+  { href: "/admin/ladders", label: "Ladders & seasons" },
+  { href: "/admin/games", label: "Games & series" },
   { href: "/admin/users", label: "Staff" },
 ];
 

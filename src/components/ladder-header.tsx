@@ -7,11 +7,13 @@ import { db } from "@/lib/db";
 import { formatNumber, formatRating, RATING_SYSTEM_LABELS, teamFormat } from "@/lib/format";
 import { joinLadder } from "@/lib/ladder/actions";
 import { findMyEntry } from "@/lib/ladder/membership";
+import { teamPath } from "@/lib/teams/paths";
 import { EnterLadderForm } from "./enter-ladder-form";
+import { LocalTime } from "./local-time";
 import { SubmitButton } from "./submit-button";
 import { Badge, ButtonLink, Container, GameMark } from "./ui";
 
-export type LadderTab = "standings" | "matchfinder" | "find-team";
+export type LadderTab = "standings" | "matchfinder" | "free-agents";
 
 export function ladderPath(ladder: { slug: string; game: { slug: string } }, tab: LadderTab = "standings") {
   const base = `/games/${ladder.game.slug}/${ladder.slug}`;
@@ -25,7 +27,7 @@ export function LadderHeader({ ladder, tab }: { ladder: LadderDetail; tab: Ladde
   const tabs: { id: LadderTab; label: string }[] = [
     { id: "standings", label: "Standings" },
     { id: "matchfinder", label: "Matchfinder" },
-    ...(solo ? [] : [{ id: "find-team" as const, label: "Find a team" }]),
+    ...(solo ? [] : [{ id: "free-agents" as const, label: "Free agents" }]),
   ];
 
   return (
@@ -50,16 +52,22 @@ export function LadderHeader({ ladder, tab }: { ladder: LadderDetail; tab: Ladde
               <h1 className="font-display text-3xl font-bold text-white sm:text-4xl">{ladder.name}</h1>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 <Badge>{teamFormat(ladder.teamSize)}</Badge>
-                <Badge>{solo ? "Solo" : `Clans · ${ladder.rosterSize}-player rosters`}</Badge>
+                <Badge>{solo ? "Solo" : `Teams · ${ladder.rosterSize}-player rosters`}</Badge>
                 <Badge>{ladder.platform ?? "Cross-play"}</Badge>
                 <Badge>{RATING_SYSTEM_LABELS[ladder.ratingSystem] ?? ladder.ratingSystem} rating</Badge>
+                {ladder.requireProof && <Badge className="border-amber-400/40 text-amber-200">Proof required</Badge>}
+                {ladder.season && (
+                  <Badge className="border-brand-500/40 text-brand-200">
+                    Season {ladder.season.number} · ends&nbsp;<LocalTime date={ladder.season.endsAt} mode="relative" />
+                  </Badge>
+                )}
               </div>
             </div>
           </div>
 
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
             <dl className="flex gap-6 text-sm">
-              <Stat label={solo ? "Players" : "Clans"} value={formatNumber(ladder.standings.length)} />
+              <Stat label={solo ? "Players" : "Teams"} value={formatNumber(ladder.standings.length)} />
               <Stat label="Ranked" value={formatNumber(ranked)} />
               <Stat label="Matches" value={formatNumber(ladder.matchCount)} />
             </dl>
@@ -127,9 +135,12 @@ async function Membership({ ladder }: { ladder: LadderDetail }) {
   if (mine && ladder.teamSize === 1) return <Placing ladder={ladder} entryId={mine.id} title="You're on this ladder" />;
 
   if (mine) {
-    const clan = await db.clan.findUnique({ where: { id: mine.clanId! }, select: { name: true, tag: true } });
+    const clan = await db.clan.findUnique({
+      where: { id: mine.clanId! },
+      select: { name: true, tag: true, series: { select: { slug: true } } },
+    });
     return (
-      <Link href={`/clans/${clan?.tag}`} className="block transition-opacity hover:opacity-90">
+      <Link href={clan ? teamPath(clan) : "/teams"} className="block transition-opacity hover:opacity-90">
         <Placing ladder={ladder} entryId={mine.id} title={`You play for [${clan?.tag}] ${clan?.name}`} />
       </Link>
     );
@@ -144,9 +155,9 @@ async function Membership({ ladder }: { ladder: LadderDetail }) {
     );
   }
 
-  // Team ladder: enter a clan you run, or find a team.
+  // Team ladder: enter a team you run, or join the free agents.
   const managed = await db.clanMember.findMany({
-    where: { userId: user.id, role: { in: CLAN_MANAGER_ROLES } },
+    where: { userId: user.id, role: { in: CLAN_MANAGER_ROLES }, clan: { series: { slug: ladder.game.series.slug } } },
     select: { clan: { select: { id: true, name: true, tag: true } } },
   });
   return (
@@ -156,14 +167,14 @@ async function Membership({ ladder }: { ladder: LadderDetail }) {
           fixed={{ name: "ladderId", value: ladder.id }}
           choose={{
             name: "clanId",
-            label: "Clan to enter",
+            label: "Team to enter",
             options: managed.map(({ clan }) => ({ value: clan.id, label: `[${clan.tag}] ${clan.name}` })),
           }}
-          submitLabel="Enter clan"
+          submitLabel="Enter team"
         />
       )}
-      <ButtonLink href={ladderPath(ladder, "find-team")} variant={managed.length > 0 ? "secondary" : "primary"} size="sm">
-        Find a team
+      <ButtonLink href={ladderPath(ladder, "free-agents")} variant={managed.length > 0 ? "secondary" : "primary"} size="sm">
+        Free agents
       </ButtonLink>
     </div>
   );

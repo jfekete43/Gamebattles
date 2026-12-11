@@ -7,20 +7,20 @@ import { getTeamLadders } from "@/lib/data/teams";
 import { teamFormat } from "@/lib/format";
 
 export const metadata: Metadata = {
-  title: "Find a team",
-  description: "Join a team ladder's list of players looking for a team, or get placed on a new team automatically.",
+  title: "Free agents",
+  description: "Join a team ladder's free agent list, get invited by a team, or get placed on a new team automatically.",
 };
 
-export default function FindTeamHub() {
+export default function FreeAgentsHub() {
   return (
     <>
       <section className="border-b border-ink-800 bg-ink-900/40">
         <Container className="py-8 sm:py-10">
-          <p className="text-sm font-semibold tracking-[0.18em] text-brand-400 uppercase">Team finder</p>
-          <h1 className="mt-1 font-display text-3xl font-bold text-white sm:text-4xl">Looking for a clan?</h1>
+          <p className="text-sm font-semibold tracking-[0.18em] text-brand-400 uppercase">Free agents</p>
+          <h1 className="mt-1 font-display text-3xl font-bold text-white sm:text-4xl">Looking for a team?</h1>
           <div className="mt-3 grid max-w-4xl gap-4 text-sm leading-6 text-ink-300 sm:grid-cols-3">
             <Step n={1} title="Add yourself">
-              Pick a team ladder and put yourself on its list. Clans looking for players can invite you.
+              Pick a team ladder and put yourself on its free agent list. Teams looking for players can invite you.
             </Step>
             <Step n={2} title="Tick the boxes">
               Willing to lead a team? Happy to be placed on one automatically? Say so.
@@ -60,7 +60,7 @@ async function Ladders() {
         {ladders.map((ladder) => (
           <li key={ladder.id}>
             <Link
-              href={`/games/${ladder.game.slug}/${ladder.slug}/find-team`}
+              href={`/games/${ladder.game.slug}/${ladder.slug}/free-agents`}
               className="flex items-center gap-4 px-5 py-4 transition-colors hover:bg-ink-850"
             >
               <GameMark shortName={ladder.game.shortName} accentColor={ladder.game.accentColor} />

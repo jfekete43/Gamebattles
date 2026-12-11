@@ -74,8 +74,8 @@ function acceptAction(challengeId: string, ladder: LadderDetail, entry: MyEntry 
     return ladder.teamSize === 1 ? (
       <p className="text-xs text-ink-400">Join the ladder to accept</p>
     ) : (
-      <ButtonLink href={ladderPath(ladder, "find-team")} variant="secondary" size="sm">
-        Find a team
+      <ButtonLink href={ladderPath(ladder, "free-agents")} variant="secondary" size="sm">
+        Free agents
       </ButtonLink>
     );
   }
@@ -205,14 +205,14 @@ async function PostChallenge({ ladder, opponent }: { ladder: LadderDetail; oppon
           </div>
         ) : (
           <div className="space-y-3 px-5 py-5 text-sm text-ink-300">
-            <p>Clans play on this ladder. Enter your clan from the box above, or find a team.</p>
-            <ButtonLink href={ladderPath(ladder, "find-team")} size="sm">
-              Find a team
+            <p>Teams play on this ladder. Enter your team from the box above, or join the free agents to find one.</p>
+            <ButtonLink href={ladderPath(ladder, "free-agents")} size="sm">
+              Free agents
             </ButtonLink>
           </div>
         );
     } else if (!entry.canManage) {
-      body = <p className="px-5 py-5 text-sm text-ink-300">Your clan&apos;s leader and captains post and accept challenges.</p>;
+      body = <p className="px-5 py-5 text-sm text-ink-300">Your team&apos;s leader and captains post and accept challenges.</p>;
     } else {
       const opponents = ladder.standings
         .filter((row) => row.entryId !== entry.id)
@@ -245,7 +245,7 @@ function HowItWorks({ ladder }: { ladder: LadderDetail }) {
           your terms. Your name appears once someone accepts.
         </p>
         <p>
-          <strong className="text-white">Direct challenges</strong> go to one {ladder.teamSize === 1 ? "player" : "clan"},
+          <strong className="text-white">Direct challenges</strong> go to one {ladder.teamSize === 1 ? "player" : "team"},
           who can accept or decline.
         </p>
         <p>

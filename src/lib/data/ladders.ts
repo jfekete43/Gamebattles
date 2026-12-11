@@ -2,6 +2,7 @@ import "server-only";
 import { cacheLife, cacheTag } from "next/cache";
 import { db } from "@/lib/db";
 import { gamesPlayed, PLACEMENT_MATCHES, rankEntries } from "@/lib/ladder/results";
+import { championshipSize } from "@/lib/seasons/rules";
 import { entryIdentitySelect, entryName, type EntryName } from "./entries";
 import { tags } from "./tags";
 
@@ -45,15 +46,23 @@ export interface LadderDetail {
   /** Players a team needs; 1 on solo ladders. */
   rosterSize: number;
   allowDraws: boolean;
+  requireProof: boolean;
   platform: string | null;
   ratingSystem: string;
   description: string | null;
   rules: string | null;
-  game: { slug: string; name: string; shortName: string; accentColor: string };
+  game: { slug: string; name: string; shortName: string; accentColor: string; series: { slug: string; name: string; statTemplate: string } };
   placementMatches: number;
   matchCount: number;
   standings: StandingRow[];
   recentMatches: MatchResultRow[];
+  seasonLengthDays: number;
+  /** The season in progress. */
+  season: { number: number; startsAt: Date; endsAt: Date } | null;
+  /** How many of the standings would make the championship if the season ended now (0 = too few ranked). */
+  championshipCut: number;
+  /** The ladder's latest championship. */
+  championship: { slug: string; name: string; status: string; season: number | null } | null;
 }
 
 export const matchResultInclude = {
@@ -80,7 +89,7 @@ type MatchWithSides = {
   awayRatingAfter: number | null;
   homeEntry: Parameters<typeof entryName>[0];
   awayEntry: Parameters<typeof entryName>[0];
-  ladder: { slug: string; name: string; game: LadderDetail["game"] };
+  ladder: { slug: string; name: string; game: { slug: string; name: string; shortName: string; accentColor: string } };
 };
 
 export function toMatchResultRow(match: MatchWithSides): MatchResultRow {
@@ -112,20 +121,38 @@ export async function getLadder(gameSlug: string, ladderSlug: string): Promise<L
   const ladder = await db.ladder.findFirst({
     where: { slug: ladderSlug, active: true, game: { slug: gameSlug, active: true } },
     include: {
-      game: { select: { slug: true, name: true, shortName: true, accentColor: true } },
+      game: {
+        select: {
+          slug: true,
+          name: true,
+          shortName: true,
+          accentColor: true,
+          series: { select: { slug: true, name: true, statTemplate: true } },
+        },
+      },
       entries: { include: entryIdentitySelect },
-      _count: { select: { matches: { where: { status: "COMPLETED" } } } },
+      seasons: { where: { closedAt: null }, orderBy: { number: "desc" }, take: 1 },
+      championships: {
+        orderBy: { startsAt: "desc" },
+        take: 1,
+        select: { slug: true, name: true, status: true, season: { select: { number: true } } },
+      },
+      _count: { select: { matches: { where: { status: "COMPLETED", tournamentId: null } } } },
     },
   });
   if (!ladder) return null;
-  cacheTag(tags.ladder(ladder.id));
+  cacheTag(tags.ladder(ladder.id), tags.tournaments);
 
+  // Championship matches aren't rated, so they show on the bracket rather than here.
   const recent = await db.match.findMany({
-    where: { ladderId: ladder.id, status: "COMPLETED" },
+    where: { ladderId: ladder.id, status: "COMPLETED", tournamentId: null },
     orderBy: { completedAt: "desc" },
     take: 12,
     include: matchResultInclude,
   });
+  const ranked = rankEntries(ladder.entries);
+  const season = ladder.seasons[0];
+  const championship = ladder.championships[0];
 
   return {
     id: ladder.id,
@@ -134,6 +161,7 @@ export async function getLadder(gameSlug: string, ladderSlug: string): Promise<L
     teamSize: ladder.teamSize,
     rosterSize: ladder.rosterSize,
     allowDraws: ladder.allowDraws,
+    requireProof: ladder.requireProof,
     platform: ladder.platform,
     ratingSystem: ladder.ratingSystem,
     description: ladder.description,
@@ -141,7 +169,13 @@ export async function getLadder(gameSlug: string, ladderSlug: string): Promise<L
     game: ladder.game,
     placementMatches: PLACEMENT_MATCHES,
     matchCount: ladder._count.matches,
-    standings: rankEntries(ladder.entries).map(({ entry, rank }) => ({
+    seasonLengthDays: ladder.seasonLengthDays,
+    season: season ? { number: season.number, startsAt: season.startsAt, endsAt: season.endsAt } : null,
+    championshipCut: championshipSize(ranked.filter((r) => r.rank !== null).length, ladder.championshipSize),
+    championship: championship
+      ? { slug: championship.slug, name: championship.name, status: championship.status, season: championship.season?.number ?? null }
+      : null,
+    standings: ranked.map(({ entry, rank }) => ({
       ...entryName(entry),
       entryId: entry.id,
       userId: entry.userId,

@@ -16,30 +16,30 @@ import { db } from "@/lib/db";
 import { findMyEntry } from "@/lib/ladder/membership";
 import { leaveTeamSearch } from "@/lib/teams/actions";
 
-type Props = PageProps<"/games/[game]/[ladder]/find-team">;
+type Props = PageProps<"/games/[game]/[ladder]/free-agents">;
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { game, ladder: ladderSlug } = await params;
   const ladder = await getLadder(game, ladderSlug);
-  return ladder ? { title: `Find a team: ${ladder.game.name} ${ladder.name}` } : {};
+  return ladder ? { title: `Free agents: ${ladder.game.name} ${ladder.name}` } : {};
 }
 
-export default function FindTeamPage({ params }: Props) {
+export default function FreeAgentsPage({ params }: Props) {
   return (
     <Suspense fallback={<PageSkeleton />}>
-      <FindTeamView params={params} />
+      <FreeAgentsView params={params} />
     </Suspense>
   );
 }
 
-async function FindTeamView({ params }: Pick<Props, "params">) {
+async function FreeAgentsView({ params }: Pick<Props, "params">) {
   const { game, ladder: ladderSlug } = await params;
   const ladder = await getLadder(game, ladderSlug);
   if (!ladder || ladder.teamSize === 1) notFound();
 
   return (
     <>
-      <LadderHeader ladder={ladder} tab="find-team" />
+      <LadderHeader ladder={ladder} tab="free-agents" />
       <Suspense
         fallback={
           <Container className="grid gap-6 py-10 lg:grid-cols-[minmax(0,1fr)_380px]">
@@ -48,13 +48,13 @@ async function FindTeamView({ params }: Pick<Props, "params">) {
           </Container>
         }
       >
-        <TeamFinder ladder={ladder} />
+        <FreeAgents ladder={ladder} />
       </Suspense>
     </>
   );
 }
 
-async function TeamFinder({ ladder }: { ladder: LadderDetail }) {
+async function FreeAgents({ ladder }: { ladder: LadderDetail }) {
   const [user, list] = await Promise.all([getCurrentUser(), getTeamFinder(ladder.id, ladder.rosterSize)]);
   const entry = user ? await findMyEntry(ladder.id, user.id) : null;
 
@@ -73,7 +73,7 @@ async function TeamFinder({ ladder }: { ladder: LadderDetail }) {
     <Container className="grid gap-6 py-10 lg:grid-cols-[minmax(0,1fr)_380px]">
       <div className="min-w-0 space-y-6">
         <NextTeam list={list} />
-        <Panel title="Looking for a team" action={<span className="text-xs text-ink-500">{list.searches.length} players</span>}>
+        <Panel title="Free agents" action={<span className="text-xs text-ink-500">{list.searches.length} players</span>}>
           {list.searches.length > 0 ? (
             <ul className="divide-y divide-ink-800">
               {list.searches.map((search) => (
@@ -116,7 +116,7 @@ async function TeamFinder({ ladder }: { ladder: LadderDetail }) {
                           fields={{ clanId: recruiting.clanId, userId: search.userId }}
                           pendingText="Inviting…"
                         >
-                          Invite to your clan
+                          Invite to your team
                         </ActionButton>
                       )}
                     </div>
@@ -131,12 +131,12 @@ async function TeamFinder({ ladder }: { ladder: LadderDetail }) {
       </div>
 
       <aside className="space-y-6">
-        <Panel title={mine ? "Your post" : "Add yourself"}>
+        <Panel title={mine ? "You're a free agent" : "Become a free agent"}>
           <div className="px-5 py-5">
             {!user ? (
               <div className="space-y-3 text-sm text-ink-300">
                 <p>Log in to join the list.</p>
-                <ButtonLink href={`/login?next=${encodeURIComponent(ladderPath(ladder, "find-team"))}`} size="sm">
+                <ButtonLink href={`/login?next=${encodeURIComponent(ladderPath(ladder, "free-agents"))}`} size="sm">
                   Log in
                 </ButtonLink>
               </div>
@@ -158,7 +158,7 @@ async function TeamFinder({ ladder }: { ladder: LadderDetail }) {
           </div>
         </Panel>
 
-        <Panel title="How the team finder works">
+        <Panel title="How free agency works">
           <div className="space-y-3 px-5 py-4 text-sm leading-6 text-ink-300">
             <p>
               Teams on this ladder need <strong className="text-white">{ladder.rosterSize} players</strong>.
@@ -169,10 +169,11 @@ async function TeamFinder({ ladder }: { ladder: LadderDetail }) {
             </p>
             <p>
               Once one leader and {ladder.rosterSize - 1} auto-join players are on the list, the team is created and entered
-              in the ladder. First come, first served. The new team can rename itself from its clan page.
+              in the ladder. First come, first served. Its players can play straight away, and the leader can rename it and
+              set its colors from the team page.
             </p>
             <p>
-              Not ticking either box still lists you, so existing clans can{" "}
+              Not ticking either box still lists you, so existing teams can{" "}
               <Link href="/dashboard" className="font-semibold text-brand-400 hover:text-brand-300">
                 invite you
               </Link>

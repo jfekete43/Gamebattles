@@ -28,6 +28,12 @@ model User {
   role         String   @default("USER")
   country      String?
   bio          String?
+  /// Profile picture.
+  avatarId     String?  @unique
+  avatar       Upload?  @relation("UserAvatar", fields: [avatarId], references: [id], onDelete: SetNull)
+  /// The trophy shown as a title under the player's name (a profile perk).
+  featuredAwardId String? @unique
+  featuredAward   Award?  @relation("FeaturedAward", fields: [featuredAwardId], references: [id], onDelete: SetNull)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -47,6 +53,13 @@ model User {
   teamSearches       TeamSearch[]
   clanInvites        ClanInvite[]      @relation("ClanInviteUser")
   clanInvitesSent    ClanInvite[]      @relation("ClanInviteSentBy")
+  follows            ClanFollow[]
+  uploads            Upload[]          @relation("UploadedBy")
+  proofsSubmitted    MatchProof[]
+  rosterSlots        MatchRosterSlot[]
+  playerStats        MatchPlayerStat[] @relation("PlayerStatPlayer")
+  statsSubmitted     MatchPlayerStat[] @relation("PlayerStatSubmittedBy")
+  awards             Award[]           @relation("AwardUser")
 }
 
 model Session {
@@ -60,9 +73,30 @@ model Session {
   @@index([userId])
 }
 
+/// A game franchise ("Call of Duty"). Teams belong to a series, so when a new
+/// title comes out they carry forward to its ladders with their roster,
+/// history and trophies.
+model GameSeries {
+  id           String   @id @default(cuid())
+  slug         String   @unique
+  name         String
+  /// The stat sheet used when reporting results, e.g. "shooter" (see src/lib/stats/templates.ts).
+  statTemplate String   @default("generic")
+  /// Suggested roster positions, comma-separated ("Slayer,Objective,Flex").
+  positions    String   @default("")
+  sortOrder    Int      @default(0)
+  createdAt    DateTime @default(now())
+
+  games Game[]
+  teams Clan[]
+}
+
+/// One title in a series. Retired titles keep their ladders and history but take no new matches.
 model Game {
   id          String   @id @default(cuid())
   slug        String   @unique
+  seriesId    String
+  series      GameSeries @relation(fields: [seriesId], references: [id], onDelete: Cascade)
   name        String
   /// Short label used on game cards ("COD", "RL").
   shortName   String
@@ -73,10 +107,13 @@ model Game {
   accentColor String
   sortOrder   Int      @default(0)
   active      Boolean  @default(true)
+  releasedAt  DateTime?
   createdAt   DateTime @default(now())
 
   ladders     Ladder[]
   tournaments Tournament[]
+
+  @@index([seriesId])
 }
 
 model Ladder {
@@ -90,13 +127,19 @@ model Ladder {
   teamSize     Int      @default(1)
   /// null = cross-platform.
   platform     String?
-  /// One of: GLICKO2, ELO
-  ratingSystem String   @default("GLICKO2")
-  /// Players a team needs on this ladder (set by admins). The team finder forms
-  /// teams of exactly this size, and a clan needs at least this many members
-  /// to enter. Always 1 on solo ladders.
+  /// One of: ELO, GLICKO2
+  ratingSystem String   @default("ELO")
+  /// Players a team needs on this ladder (set by admins). The free agent list
+  /// forms teams of exactly this size, and a team needs at least this many
+  /// players to enter. Always 1 on solo ladders.
   rosterSize   Int      @default(1)
   allowDraws   Boolean  @default(false)
+  /// Results that claim a win, or include stats, need a screenshot or link.
+  requireProof Boolean  @default(false)
+  /// Every season the top of the standings plays a championship. Ratings carry on.
+  seasonLengthDays Int  @default(60)
+  /// Teams or players in each season's championship; null = sized from the ladder (see src/lib/seasons/rules.ts).
+  championshipSize Int?
   description  String?
   rules        String?
   active       Boolean  @default(true)
@@ -106,21 +149,34 @@ model Ladder {
   matches      Match[]
   challenges   Challenge[]
   teamSearches TeamSearch[]
+  seasons      Season[]
+  championships Tournament[]
 
   @@unique([gameId, slug])
 }
 
+/// A team ("clan" in the code). Teams belong to a game series and can enter
+/// any of its team ladders; names and tags are unique within the series.
 model Clan {
   id          String   @id @default(cuid())
-  name        String   @unique
+  seriesId    String
+  series      GameSeries @relation(fields: [seriesId], references: [id], onDelete: Cascade)
+  name        String
   /// Lower-cased name, so "Void Runners" and "void runners" can't both exist.
-  nameKey     String   @unique
+  nameKey     String
   /// Short tag shown next to names, e.g. "VOID".
-  tag         String   @unique
+  tag         String
   description String?
+  /// Free text, e.g. "North America".
+  region      String?
+  /// Team colors, used for the crest and the profile banner.
+  primaryColor   String @default("#f97316")
+  secondaryColor String @default("#1f2937")
+  logoId      String?  @unique
+  logo        Upload?  @relation("ClanLogo", fields: [logoId], references: [id], onDelete: SetNull)
   ownerId     String
   owner       User     @relation("ClanOwner", fields: [ownerId], references: [id])
-  /// Created automatically by the team finder rather than by a player.
+  /// Created automatically by the free agent list rather than by a player.
   autoFormed  Boolean  @default(false)
   createdAt   DateTime @default(now())
 
@@ -128,18 +184,38 @@ model Clan {
   ladderEntries     LadderEntry[]
   tournamentEntries TournamentEntry[]
   invites           ClanInvite[]
+  followers         ClanFollow[]
+  awards            Award[]
+
+  @@unique([seriesId, nameKey])
+  @@unique([seriesId, tag])
 }
 
+/// A player on a team's roster. Players can be added by name without an
+/// account (userId null, a "placeholder"); they link the spot to an account
+/// later by accepting an invite for it.
 model ClanMember {
-  clanId   String
-  clan     Clan     @relation(fields: [clanId], references: [id], onDelete: Cascade)
-  userId   String
-  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  /// One of: LEADER, CAPTAIN, MEMBER
-  role     String   @default("MEMBER")
-  joinedAt DateTime @default(now())
+  id         String   @id @default(cuid())
+  clanId     String
+  clan       Clan     @relation(fields: [clanId], references: [id], onDelete: Cascade)
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  /// In-game name shown on the roster.
+  gamertag   String
+  /// One of: LEADER, CAPTAIN, MEMBER. Leaders and captains always have accounts.
+  role       String   @default("MEMBER")
+  /// Position on the team, e.g. "Slayer", "IGL", "Coach".
+  position   String?
+  joinedAt   DateTime @default(now())
+  /// First moment the player may play in a match (see src/lib/teams/eligibility.ts).
+  eligibleAt DateTime @default(now())
 
-  @@id([clanId, userId])
+  invites     ClanInvite[]
+  rosterSlots MatchRosterSlot[]
+  playerStats MatchPlayerStat[]
+  awards      Award[]
+
+  @@unique([clanId, userId])
   @@index([userId])
 }
 
@@ -152,6 +228,9 @@ model ClanInvite {
   user        User      @relation("ClanInviteUser", fields: [userId], references: [id], onDelete: Cascade)
   invitedById String
   invitedBy   User      @relation("ClanInviteSentBy", fields: [invitedById], references: [id], onDelete: Cascade)
+  /// The placeholder spot the player is invited to take over, if any.
+  memberId    String?
+  member      ClanMember? @relation(fields: [memberId], references: [id], onDelete: Cascade)
   /// One of: PENDING, ACCEPTED, DECLINED, CANCELLED
   status      String    @default("PENDING")
   createdAt   DateTime  @default(now())
@@ -159,6 +238,38 @@ model ClanInvite {
 
   @@index([userId, status])
   @@index([clanId, status])
+}
+
+model ClanFollow {
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clanId    String
+  clan      Clan     @relation(fields: [clanId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([userId, clanId])
+  @@index([clanId])
+}
+
+/// An uploaded image: a team logo, an avatar, or match proof. The file itself
+/// lives in storage (see src/lib/uploads/storage.ts) and is served by /media/[id].
+model Upload {
+  id           String   @id @default(cuid())
+  /// Where the file lives in storage.
+  key          String   @unique
+  contentType  String
+  size         Int
+  width        Int
+  height       Int
+  /// One of: TEAM_LOGO, AVATAR, PROOF
+  purpose      String
+  uploadedById String?
+  uploadedBy   User?    @relation("UploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime @default(now())
+
+  clanLogo   Clan?       @relation("ClanLogo")
+  userAvatar User?       @relation("UserAvatar")
+  proof      MatchProof?
 }
 
 /// A competitor on one ladder: a player on solo ladders, a clan on team ladders.
@@ -190,6 +301,12 @@ model LadderEntry {
   challengesReceived Challenge[]   @relation("ChallengeOpponent")
   matchReports       MatchReport[]
   disputesOpened     Dispute[]
+  proofs             MatchProof[]
+  rosterSlots        MatchRosterSlot[]
+  playerStats        MatchPlayerStat[]
+  seasonResults      SeasonResult[]
+  championshipEntries TournamentEntry[]
+  awards             Award[]
 
   @@unique([ladderId, userId])
   @@unique([ladderId, clanId])
@@ -227,14 +344,95 @@ model Match {
   settledAt      DateTime?
   settlementNote String?
 
-  challenge Challenge?
-  reports   MatchReport[]
-  dispute   Dispute?
+  /// Championship matches: the tournament, round (1 = first) and position in
+  /// that round. They aren't rated and don't change ladder records.
+  tournamentId String?
+  tournament   Tournament? @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  round        Int?
+  bracketSlot  Int?
+
+  challenge   Challenge?
+  reports     MatchReport[]
+  dispute     Dispute?
+  proofs      MatchProof[]
+  rosterSlots MatchRosterSlot[]
+  playerStats MatchPlayerStat[]
 
   @@index([ladderId, completedAt])
   @@index([status, completedAt])
   @@index([homeEntryId, status])
   @@index([awayEntryId, status])
+  @@unique([tournamentId, round, bracketSlot])
+}
+
+/// A screenshot or link backing up one side's report and stats. Only the two
+/// sides and staff can see it.
+model MatchProof {
+  id            String      @id @default(cuid())
+  matchId       String
+  match         Match       @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  entryId       String
+  entry         LadderEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  uploadId      String?     @unique
+  upload        Upload?     @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+  /// A link instead of an upload, e.g. a video clip.
+  url           String?
+  submittedById String
+  submittedBy   User        @relation(fields: [submittedById], references: [id], onDelete: Cascade)
+  createdAt     DateTime    @default(now())
+
+  @@index([matchId])
+}
+
+/// A team's roster as it stood when the match was made, with whether each
+/// player was eligible to play in it (eligible by the scheduled start).
+model MatchRosterSlot {
+  id         String      @id @default(cuid())
+  matchId    String
+  match      Match       @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  entryId    String
+  entry      LadderEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  memberId   String?
+  member     ClanMember? @relation(fields: [memberId], references: [id], onDelete: SetNull)
+  userId     String?
+  user       User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  gamertag   String
+  role       String
+  position   String?
+  joinedAt   DateTime
+  eligibleAt DateTime
+  eligible   Boolean
+
+  @@index([matchId, entryId])
+}
+
+/// One player's line in a match: who played for a side, and their stats when
+/// the side entered them. stat1-stat4 mean whatever the series' stat template
+/// says (kills, deaths, assists... see src/lib/stats/templates.ts).
+model MatchPlayerStat {
+  id            String      @id @default(cuid())
+  matchId       String
+  match         Match       @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  entryId       String
+  entry         LadderEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  memberId      String?
+  member        ClanMember? @relation(fields: [memberId], references: [id], onDelete: SetNull)
+  userId        String?
+  user          User?       @relation("PlayerStatPlayer", fields: [userId], references: [id], onDelete: SetNull)
+  gamertag      String
+  /// False when the side named its lineup without stats.
+  hasStats      Boolean     @default(false)
+  stat1         Int?
+  stat2         Int?
+  stat3         Int?
+  stat4         Int?
+  submittedById String?
+  submittedBy   User?       @relation("PlayerStatSubmittedBy", fields: [submittedById], references: [id], onDelete: SetNull)
+  createdAt     DateTime    @default(now())
+
+  @@index([matchId, entryId])
+  @@index([memberId])
+  @@index([userId])
 }
 
 /// A request to play. OPEN challenges are posted to the ladder's matchfinder
@@ -339,9 +537,9 @@ model DisputeMessage {
   @@index([disputeId, createdAt])
 }
 
-/// A player on a team ladder's team finder ("looking for a clan"). When the
-/// list holds one player willing to lead and enough players willing to be
-/// placed automatically, a clan is created for them and entered in the ladder.
+/// A free agent: a player listed on a team ladder as looking for a team. When
+/// the list holds one player willing to lead and enough players willing to be
+/// placed automatically, a team is created for them and entered in the ladder.
 model TeamSearch {
   id            String   @id @default(cuid())
   ladderId      String
@@ -364,6 +562,15 @@ model Tournament {
   slug             String   @unique
   gameId           String
   game             Game     @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  /// One of: OPEN (sign-up tournament), CHAMPIONSHIP (a ladder's season finale)
+  kind             String   @default("OPEN")
+  /// Championships: the ladder and season they close out, and the bracket size.
+  ladderId         String?
+  ladder           Ladder?  @relation(fields: [ladderId], references: [id], onDelete: Cascade)
+  seasonId         String?  @unique
+  season           Season?  @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  bracketSize      Int?
+  completedAt      DateTime?
   name             String
   /// One of: SINGLE_ELIMINATION, DOUBLE_ELIMINATION, ROUND_ROBIN
   format           String   @default("SINGLE_ELIMINATION")
@@ -382,6 +589,8 @@ model Tournament {
   createdAt        DateTime @default(now())
 
   entries TournamentEntry[]
+  matches Match[]
+  awards  Award[]
 
   @@index([status, startsAt])
 }
@@ -394,11 +603,86 @@ model TournamentEntry {
   user         User?      @relation(fields: [userId], references: [id], onDelete: Cascade)
   clanId       String?
   clan         Clan?      @relation(fields: [clanId], references: [id], onDelete: Cascade)
+  /// Championships: the ladder entry that qualified.
+  ladderEntryId String?
+  ladderEntry   LadderEntry? @relation(fields: [ladderEntryId], references: [id], onDelete: Cascade)
   seed         Int?
   createdAt    DateTime   @default(now())
 
   @@unique([tournamentId, userId])
   @@unique([tournamentId, clanId])
+  @@unique([tournamentId, ladderEntryId])
+}
+
+/// A ladder season. When it ends, the standings are recorded and the top of
+/// the ladder is drawn into a championship; ratings carry on into the next season.
+model Season {
+  id        String    @id @default(cuid())
+  ladderId  String
+  ladder    Ladder    @relation(fields: [ladderId], references: [id], onDelete: Cascade)
+  number    Int
+  startsAt  DateTime
+  endsAt    DateTime
+  /// Set once the season is closed and its championship drawn.
+  closedAt  DateTime?
+  createdAt DateTime  @default(now())
+
+  results      SeasonResult[]
+  championship Tournament?
+
+  @@unique([ladderId, number])
+  @@index([closedAt, endsAt])
+}
+
+/// Where a ranked entry finished when a season closed.
+model SeasonResult {
+  id        String      @id @default(cuid())
+  seasonId  String
+  season    Season      @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  entryId   String
+  entry     LadderEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  rank      Int
+  rating    Float
+  wins      Int
+  losses    Int
+  draws     Int
+  /// Made the season's championship.
+  qualified Boolean     @default(false)
+
+  @@unique([seasonId, entryId])
+  @@index([entryId])
+}
+
+/// A championship trophy for a team (scope TEAM) or a player (scope PLAYER).
+/// One per recipient per championship; it moves up as they go further.
+model Award {
+  id            String      @id @default(cuid())
+  /// One of: QUALIFIER, QUARTERFINALIST, SEMIFINALIST, RUNNER_UP, CHAMPION
+  kind          String
+  /// One of: TEAM, PLAYER
+  scope         String
+  tournamentId  String
+  tournament    Tournament  @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  /// The ladder entry that earned it (the team's entry for its players' awards).
+  ladderEntryId String
+  ladderEntry   LadderEntry @relation(fields: [ladderEntryId], references: [id], onDelete: Cascade)
+  clanId        String?
+  clan          Clan?       @relation(fields: [clanId], references: [id], onDelete: Cascade)
+  /// Player awards: the player, or null while their roster spot is a placeholder.
+  userId        String?
+  user          User?       @relation("AwardUser", fields: [userId], references: [id], onDelete: Cascade)
+  memberId      String?
+  member        ClanMember? @relation(fields: [memberId], references: [id], onDelete: SetNull)
+  gamertag      String?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  featuredBy User? @relation("FeaturedAward")
+
+  @@index([tournamentId, ladderEntryId])
+  @@index([clanId])
+  @@index([userId])
+  @@index([memberId])
 }
 
 model NewsPost {

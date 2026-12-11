@@ -52,8 +52,8 @@ export function formatDate(date: Date): string {
 }
 
 export const RATING_SYSTEM_LABELS: Record<string, string> = {
-  GLICKO2: "Glicko-2",
   ELO: "Elo",
+  GLICKO2: "Glicko-2",
 };
 
 export const NEWS_CATEGORY_LABELS: Record<string, string> = {

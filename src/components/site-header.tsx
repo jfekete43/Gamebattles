@@ -7,7 +7,8 @@ import { UserNav, UserNavFallback } from "./user-nav";
 export const NAV_ITEMS = [
   { href: "/games", label: "Games" },
   { href: "/matchfinder", label: "Matchfinder" },
-  { href: "/find-team", label: "Find a team" },
+  { href: "/teams", label: "Teams" },
+  { href: "/free-agents", label: "Free agents" },
   { href: "/tournaments", label: "Tournaments" },
   { href: "/news", label: "News" },
 ] as const;

@@ -8,7 +8,7 @@ import { tags } from "./tags";
 
 export interface SiteStats {
   players: number;
-  clans: number;
+  teams: number;
   matches: number;
   games: number;
 }
@@ -18,13 +18,13 @@ export async function getSiteStats(): Promise<SiteStats> {
   cacheLife("minutes");
   cacheTag(tags.stats, tags.results);
 
-  const [players, clans, matches, games] = await Promise.all([
+  const [players, teams, matches, games] = await Promise.all([
     db.user.count(),
     db.clan.count(),
     db.match.count({ where: { status: "COMPLETED" } }),
     db.game.count({ where: { active: true } }),
   ]);
-  return { players, clans, matches, games };
+  return { players, teams, matches, games };
 }
 
 export async function getRecentResults(limit: number): Promise<MatchResultRow[]> {
@@ -32,8 +32,9 @@ export async function getRecentResults(limit: number): Promise<MatchResultRow[]>
   cacheLife("minutes");
   cacheTag(tags.results);
 
+  // Rated ladder matches; championship results live on their brackets.
   const matches = await db.match.findMany({
-    where: { status: "COMPLETED" },
+    where: { status: "COMPLETED", tournamentId: null },
     orderBy: { completedAt: "desc" },
     take: limit,
     include: matchResultInclude,

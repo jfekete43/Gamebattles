@@ -39,6 +39,17 @@ describe("matchPermissions", () => {
     expect(matchPermissions({ ...completed, hasDispute: true }, "AWAY", hours(3))).toMatchObject({ canDispute: false });
   });
 
+  it("lets a side add its lineup after reporting, and after completion until the dispute window closes", () => {
+    expect(matchPermissions(facts(), "HOME", hours(2)).canSubmitLineup).toBe(false);
+    const claimed = facts({ reports: { home: claim("WIN") } });
+    expect(matchPermissions(claimed, "HOME", hours(2)).canSubmitLineup).toBe(true);
+    expect(matchPermissions(claimed, "AWAY", hours(2)).canSubmitLineup).toBe(false);
+    const completed = facts({ status: "COMPLETED", completedAt: hours(2) });
+    expect(matchPermissions(completed, "AWAY", hours(70)).canSubmitLineup).toBe(true);
+    expect(matchPermissions(completed, "AWAY", hours(75)).canSubmitLineup).toBe(false);
+    expect(matchPermissions({ ...completed, hasDispute: true }, "AWAY", hours(3)).canSubmitLineup).toBe(false);
+  });
+
   it("locks a match under review or thrown out", () => {
     for (const status of ["DISPUTED", "VOIDED", "CANCELLED"]) {
       expect(matchPermissions(facts({ status }), "HOME", hours(3))).toMatchObject({

@@ -67,11 +67,14 @@ export function UserMenu({ username, isAdmin, count }: { username: string; isAdm
               <span className="rounded-full bg-brand-500 px-1.5 text-[11px] font-bold text-ink-950">{count > 9 ? "9+" : count}</span>
             )}
           </Link>
-          <Link href="/find-team" onClick={close} className={item}>
-            Find a team
+          <Link href={`/players/${encodeURIComponent(username)}`} onClick={close} className={item}>
+            Your profile
           </Link>
-          <Link href="/clans/new" onClick={close} className={item}>
-            Start a clan
+          <Link href="/free-agents" onClick={close} className={item}>
+            Free agents
+          </Link>
+          <Link href="/teams/new" onClick={close} className={item}>
+            Start a team
           </Link>
           {isAdmin && (
             <Link href="/admin" onClick={close} className={item}>

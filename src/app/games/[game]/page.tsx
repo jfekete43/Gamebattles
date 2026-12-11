@@ -88,7 +88,7 @@ function LadderCard({ gameSlug, ladder }: { gameSlug: string; ladder: LadderSumm
         <div>
           <h3 className="font-display text-xl font-semibold text-white group-hover:text-brand-300">{ladder.name}</h3>
           <p className="mt-0.5 text-sm text-ink-400">
-            {ladder.teamSize === 1 ? "Solo ladder" : "Clan ladder"} · {ladder.platform ?? "Cross-play"}
+            {ladder.teamSize === 1 ? "Solo ladder" : "Team ladder"} · {ladder.platform ?? "Cross-play"}
           </p>
         </div>
         <span className="rounded-lg bg-ink-800 px-2.5 py-1 font-display text-sm font-bold text-white">
@@ -98,7 +98,7 @@ function LadderCard({ gameSlug, ladder }: { gameSlug: string; ladder: LadderSumm
 
       <dl className="mt-5 grid grid-cols-3 gap-3 border-t border-ink-800 pt-4 text-sm">
         <div>
-          <dt className="text-xs text-ink-500">{ladder.teamSize === 1 ? "Players" : "Clans"}</dt>
+          <dt className="text-xs text-ink-500">{ladder.teamSize === 1 ? "Players" : "Teams"}</dt>
           <dd className="font-semibold text-white tabular-nums">{formatNumber(ladder.entryCount)}</dd>
         </div>
         <div>

@@ -1,4 +1,4 @@
-export const RATING_SYSTEMS = ["GLICKO2", "ELO"] as const;
+export const RATING_SYSTEMS = ["ELO", "GLICKO2"] as const;
 export type RatingSystem = (typeof RATING_SYSTEMS)[number];
 
 /** Result from one side's point of view: 1 = win, 0.5 = draw, 0 = loss. */

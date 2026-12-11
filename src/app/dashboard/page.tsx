@@ -8,6 +8,8 @@ import { DirectChallengeItem } from "@/components/challenge-items";
 import { LocalTime } from "@/components/local-time";
 import { MatchListItem } from "@/components/match-list-item";
 import { PageSkeleton } from "@/components/skeletons";
+import { TeamCrest } from "@/components/team-crest";
+import { TrophyIcon } from "@/components/trophies";
 import { ButtonLink, Container, EmptyState, GameMark, Notice, Panel, TextLink } from "@/components/ui";
 import { getCurrentUser } from "@/lib/auth/session";
 import { acceptChallenge, cancelChallenge, declineChallenge } from "@/lib/challenges/actions";
@@ -15,6 +17,7 @@ import { respondToInvite } from "@/lib/clans/actions";
 import { getDashboard, needsMe } from "@/lib/data/dashboard";
 import { formatRating, formatRecord } from "@/lib/format";
 import { leaveTeamSearch } from "@/lib/teams/actions";
+import { playerPath } from "@/lib/teams/paths";
 import { requestTime } from "@/lib/time";
 
 export const metadata: Metadata = { title: "Dashboard" };
@@ -27,7 +30,7 @@ export default function DashboardPage() {
   );
 }
 
-const ROLE_LABELS: Record<string, string> = { LEADER: "Leader", CAPTAIN: "Captain", MEMBER: "Member" };
+const ROLE_LABELS: Record<string, string> = { LEADER: "Leader", CAPTAIN: "Captain", MEMBER: "Player" };
 
 async function DashboardView() {
   const user = await getCurrentUser();
@@ -59,11 +62,14 @@ async function DashboardView() {
             <ButtonLink href="/matchfinder" size="sm">
               Find a match
             </ButtonLink>
-            <ButtonLink href="/find-team" variant="secondary" size="sm">
-              Find a team
+            <ButtonLink href="/free-agents" variant="secondary" size="sm">
+              Free agents
             </ButtonLink>
-            <ButtonLink href="/clans/new" variant="secondary" size="sm">
-              Start a clan
+            <ButtonLink href="/teams/new" variant="secondary" size="sm">
+              Start a team
+            </ButtonLink>
+            <ButtonLink href={playerPath(user.username)} variant="ghost" size="sm">
+              Your profile
             </ButtonLink>
           </div>
         </Container>
@@ -73,8 +79,8 @@ async function DashboardView() {
         <div className="min-w-0 space-y-6">
           {newTeams.map((clan) => (
             <Notice key={clan.id} tone="success" title={`You're on a new team: [${clan.tag}] ${clan.name}`}>
-              The team finder put your team together.{" "}
-              <Link href={`/clans/${clan.tag}`} className="font-semibold underline">
+              The free agent list put your team together.{" "}
+              <Link href={clan.href} className="font-semibold underline">
                 Meet your teammates
               </Link>
               .
@@ -116,15 +122,23 @@ async function DashboardView() {
                 <ul className="divide-y divide-ink-800">
                   {data.invites.map((invite) => (
                     <li key={invite.id} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center">
+                      <TeamCrest crest={invite.team.crest} size="sm" />
                       <div className="min-w-0 flex-1 text-sm">
                         <p className="text-ink-200">
-                          <span className="font-semibold text-white">{invite.invitedBy.username}</span> invited you to join{" "}
-                          <Link href={`/clans/${invite.clan.tag}`} className="font-semibold text-brand-400 hover:text-brand-300">
-                            [{invite.clan.tag}] {invite.clan.name}
+                          <span className="font-semibold text-white">{invite.invitedBy}</span> invited you to join{" "}
+                          <Link href={invite.team.href} className="font-semibold text-brand-400 hover:text-brand-300">
+                            [{invite.team.tag}] {invite.team.name}
                           </Link>
+                          {invite.claims && (
+                            <>
+                              {" "}
+                              and take over the roster spot for <span className="font-semibold text-white">{invite.claims}</span>, with its
+                              stats and trophies
+                            </>
+                          )}
                         </p>
                         <p className="text-xs text-ink-500">
-                          {invite.clan._count.members} members · <LocalTime date={invite.createdAt} mode="relative" />
+                          {invite.team.series} · {invite.team.members} players · <LocalTime date={invite.createdAt} mode="relative" />
                         </p>
                       </div>
                       <div className="flex gap-2">
@@ -132,7 +146,7 @@ async function DashboardView() {
                           Decline
                         </ActionButton>
                         <ActionButton action={respondToInvite} fields={{ inviteId: invite.id, decision: "accept" }} variant="primary" pendingText="Joining…">
-                          Join clan
+                          Join team
                         </ActionButton>
                       </div>
                     </li>
@@ -228,19 +242,42 @@ async function DashboardView() {
             )}
           </Panel>
 
-          <Panel title="Your clans" action={<TextLink href="/clans/new">New clan</TextLink>}>
+          {data.championships.length > 0 && (
+            <Panel title="Championships">
+              <ul className="divide-y divide-ink-800">
+                {data.championships.map((c) => (
+                  <li key={`${c.slug}-${c.entryLabel}`}>
+                    <Link href={`/tournaments/${c.slug}`} className="flex items-center gap-3 px-5 py-3 transition-colors hover:bg-ink-850">
+                      <TrophyIcon kind={c.finish === "Champion" ? "CHAMPION" : c.alive ? "QUALIFIER" : "SEMIFINALIST"} className="size-7" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-white">{c.name}</p>
+                        <p className="truncate text-xs text-ink-500">
+                          {c.entryLabel}
+                          {c.seed !== null && ` · seed ${c.seed}`}
+                        </p>
+                      </div>
+                      <span className={`text-xs font-semibold ${c.alive ? "text-win" : "text-ink-300"}`}>
+                        {c.alive ? "Still in" : (c.finish ?? "Out")}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </Panel>
+          )}
+
+          <Panel title="Your teams" action={<TextLink href="/teams/new">New team</TextLink>}>
             {data.clans.length > 0 ? (
               <ul className="divide-y divide-ink-800">
                 {data.clans.map((clan) => (
                   <li key={clan.id}>
-                    <Link href={`/clans/${clan.tag}`} className="flex items-center gap-3 px-5 py-3 transition-colors hover:bg-ink-850">
-                      <span className="flex h-8 min-w-12 items-center justify-center rounded-md bg-ink-800 px-1.5 font-display text-xs font-bold text-ink-100">
-                        {clan.tag}
-                      </span>
+                    <Link href={clan.href} className="flex items-center gap-3 px-5 py-3 transition-colors hover:bg-ink-850">
+                      <TeamCrest crest={clan.crest} size="sm" />
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-semibold text-white">{clan.name}</p>
-                        <p className="text-xs text-ink-500">
-                          {ROLE_LABELS[clan.role] ?? clan.role} · {clan._count.members} members · {clan._count.ladderEntries} ladders
+                        <p className="truncate text-xs text-ink-500">
+                          {ROLE_LABELS[clan.role] ?? clan.role} · {clan.series.name} · {clan.members} players · {clan.ladders} ladder
+                          {clan.ladders === 1 ? "" : "s"}
                         </p>
                       </div>
                     </Link>
@@ -249,21 +286,46 @@ async function DashboardView() {
               </ul>
             ) : (
               <EmptyState>
-                Not in a clan yet. <TextLink href="/find-team">Find a team</TextLink> or{" "}
-                <TextLink href="/clans/new">start one</TextLink>.
+                Not on a team yet. Join the <TextLink href="/free-agents">free agents</TextLink> or{" "}
+                <TextLink href="/teams/new">start a team</TextLink>.
               </EmptyState>
             )}
           </Panel>
 
+          <Panel title="Teams you follow" action={<TextLink href="/teams">All teams</TextLink>}>
+            {data.followed.length > 0 ? (
+              <ul className="divide-y divide-ink-800">
+                {data.followed.map((team) => (
+                  <li key={team.id}>
+                    <Link href={team.href} className="flex items-center gap-3 px-5 py-3 transition-colors hover:bg-ink-850">
+                      <TeamCrest crest={team.crest} size="sm" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-white">{team.name}</p>
+                        <p className="truncate text-xs text-ink-500">
+                          {team.latest
+                            ? `${team.latest.ladderLabel} · ${formatRecord(team.latest.wins, team.latest.losses, team.latest.draws)}`
+                            : team.series}
+                        </p>
+                      </div>
+                      {team.latest && <span className="font-mono text-sm text-ink-200">{formatRating(team.latest.rating)}</span>}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <EmptyState>Follow teams from their profile to keep up with them here.</EmptyState>
+            )}
+          </Panel>
+
           {data.searches.length > 0 && (
-            <Panel title="Looking for a team on">
+            <Panel title="Free agent on">
               <ul className="divide-y divide-ink-800">
                 {data.searches.map((search) => (
                   <li key={search.ladder.id} className="flex items-center gap-3 px-5 py-3">
                     <GameMark shortName={search.ladder.game.shortName} accentColor={search.ladder.game.accentColor} size="sm" />
                     <div className="min-w-0 flex-1">
                       <Link
-                        href={`/games/${search.ladder.game.slug}/${search.ladder.slug}/find-team`}
+                        href={`/games/${search.ladder.game.slug}/${search.ladder.slug}/free-agents`}
                         className="truncate text-sm font-semibold text-white hover:text-brand-300"
                       >
                         {search.ladder.name}

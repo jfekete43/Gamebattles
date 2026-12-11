@@ -1,6 +1,7 @@
 import "server-only";
 import { CONFIRM_WINDOW_HOURS, DISPUTE_STATUS, MATCH_STATUS } from "@/lib/constants";
 import { db } from "@/lib/db";
+import { isInPlacement } from "@/lib/ladder/results";
 import { matchListInclude, toMatchListRow, type MatchListRow } from "./matches";
 
 /** A scheduled match counts as stale once its start time is this far behind us. */
@@ -57,8 +58,9 @@ export async function getRecentRulings(limit: number) {
 }
 
 export async function getAdminLadders() {
-  return db.ladder.findMany({
+  const ladders = await db.ladder.findMany({
     orderBy: [{ game: { sortOrder: "asc" } }, { teamSize: "asc" }, { name: "asc" }],
+    where: { game: { active: true } },
     select: {
       id: true,
       slug: true,
@@ -66,9 +68,49 @@ export async function getAdminLadders() {
       teamSize: true,
       rosterSize: true,
       allowDraws: true,
+      requireProof: true,
+      ratingSystem: true,
+      seasonLengthDays: true,
+      championshipSize: true,
       active: true,
       game: { select: { slug: true, name: true, shortName: true, accentColor: true } },
+      seasons: { where: { closedAt: null }, orderBy: { number: "desc" }, take: 1, select: { number: true, endsAt: true } },
+      entries: { select: { wins: true, losses: true, draws: true } },
       _count: { select: { entries: true, teamSearches: true } },
+    },
+  });
+  return ladders.map(({ entries, seasons, ...ladder }) => ({
+    ...ladder,
+    season: seasons[0] ?? null,
+    ranked: entries.filter((e) => !isInPlacement(e)).length,
+  }));
+}
+
+/** Every series with its titles, for the games admin page. */
+export async function getAdminSeries() {
+  return db.gameSeries.findMany({
+    orderBy: { sortOrder: "asc" },
+    select: {
+      id: true,
+      slug: true,
+      name: true,
+      statTemplate: true,
+      positions: true,
+      _count: { select: { teams: true } },
+      games: {
+        orderBy: [{ active: "desc" }, { sortOrder: "asc" }],
+        select: {
+          id: true,
+          slug: true,
+          name: true,
+          shortName: true,
+          accentColor: true,
+          active: true,
+          platforms: true,
+          releasedAt: true,
+          _count: { select: { ladders: true } },
+        },
+      },
     },
   });
 }

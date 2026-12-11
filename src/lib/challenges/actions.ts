@@ -14,22 +14,30 @@ import {
 import { db } from "@/lib/db";
 import { formText, type FormState } from "@/lib/forms";
 import { findMyEntry, type MyEntry } from "@/lib/ladder/membership";
+import { rosterCheck, rosterProblem, snapshotRosters } from "@/lib/matches/roster";
 import { validateChallengeTerms, type ChallengeField } from "./validation";
 
 const SIGNED_OUT: FormState = { message: "Your session has ended. Log in again." };
 
-/** Why an entry can't play right now, or null if it can. */
-async function rosterProblem(entry: MyEntry, rosterSize: number): Promise<string | null> {
+interface LadderRoster {
+  teamSize: number;
+  rosterSize: number;
+}
+
+/** Why a team can't play a match starting at `startsAt`, or null if it (or a solo player) can. */
+async function entryRosterProblem(
+  entry: { clanId: string | null },
+  ladder: LadderRoster,
+  startsAt: Date,
+  who: "you" | "they",
+): Promise<string | null> {
   if (!entry.clanId) return null;
-  const members = await db.clanMember.count({ where: { clanId: entry.clanId } });
-  return members < rosterSize
-    ? `Your clan needs at least ${rosterSize} members to play on this ladder (it has ${members}).`
-    : null;
+  return rosterProblem(await rosterCheck(db, entry.clanId, startsAt), ladder, who);
 }
 
 function manageProblem(entry: MyEntry | null, verb: string): string | null {
   if (!entry) return `Join this ladder before you ${verb}.`;
-  if (!entry.canManage) return `Only your clan's leader or captains can ${verb}.`;
+  if (!entry.canManage) return `Only your team's leader or captains can ${verb}.`;
   return null;
 }
 
@@ -49,13 +57,13 @@ export async function createChallenge(_prev: FormState<ChallengeField>, formData
   };
   const ladder = await db.ladder.findUnique({
     where: { id: formText(formData, "ladderId") },
-    select: { id: true, active: true, rosterSize: true },
+    select: { id: true, active: true, teamSize: true, rosterSize: true },
   });
   if (!ladder?.active) return { message: "This ladder isn't taking challenges.", values };
 
   const mine = await findMyEntry(ladder.id, user.id);
-  const problem = manageProblem(mine, "post challenges") ?? (await rosterProblem(mine!, ladder.rosterSize));
-  if (problem) return { message: problem, values };
+  const notManager = manageProblem(mine, "post challenges");
+  if (notManager) return { message: notManager, values };
   const entry = mine!;
 
   const now = new Date();
@@ -64,6 +72,10 @@ export async function createChallenge(_prev: FormState<ChallengeField>, formData
     now,
   );
   if (!terms.ok) return { errors: terms.errors, values };
+
+  // Enough players, and enough of them cleared to play by the start time.
+  const problem = await entryRosterProblem(entry, ladder, terms.data.scheduledAt, "you");
+  if (problem) return { message: problem, values };
 
   const direct = values.kind === CHALLENGE_KIND.DIRECT;
   if (direct) {
@@ -136,7 +148,8 @@ async function loadPendingChallenge(id: string) {
       opponentEntryId: true,
       scheduledAt: true,
       bestOf: true,
-      ladder: { select: { active: true, rosterSize: true } },
+      challengerEntry: { select: { clanId: true } },
+      ladder: { select: { active: true, teamSize: true, rosterSize: true } },
     },
   });
 }
@@ -154,13 +167,19 @@ export async function acceptChallenge(_prev: FormState, formData: FormData): Pro
   if (!challenge.ladder.active) return { message: "This ladder isn't taking challenges." };
 
   const mine = await findMyEntry(challenge.ladderId, user.id);
-  const problem = manageProblem(mine, "accept challenges") ?? (await rosterProblem(mine!, challenge.ladder.rosterSize));
-  if (problem) return { message: problem };
+  const notManager = manageProblem(mine, "accept challenges");
+  if (notManager) return { message: notManager };
   const entry = mine!;
   if (entry.id === challenge.challengerEntryId) return { message: "You can't accept your own challenge." };
   if (challenge.kind === CHALLENGE_KIND.DIRECT && challenge.opponentEntryId !== entry.id) {
     return { message: "This challenge was sent to someone else." };
   }
+
+  // Both sides need enough players eligible by the start time.
+  const problem =
+    (await entryRosterProblem(entry, challenge.ladder, challenge.scheduledAt, "you")) ??
+    (await entryRosterProblem(challenge.challengerEntry, challenge.ladder, challenge.scheduledAt, "they"));
+  if (problem) return { message: problem };
 
   const matchId = await db.$transaction(async (tx) => {
     // Only one accept can win, even if two arrive at once.
@@ -187,6 +206,8 @@ export async function acceptChallenge(_prev: FormState, formData: FormData): Pro
       select: { id: true },
     });
     await tx.challenge.update({ where: { id: challenge.id }, data: { matchId: match.id } });
+    // Record both rosters as they stand, with who can play by the start time.
+    await snapshotRosters(tx, match.id);
     return match.id;
   });
   if (!matchId) return { message: "Someone else accepted this challenge first." };

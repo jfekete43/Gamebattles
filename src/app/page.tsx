@@ -1,16 +1,19 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import { Avatar } from "@/components/avatar";
 import { GameCard } from "@/components/game-card";
 import { MatchResultItem } from "@/components/match-result";
 import { NewsSlider } from "@/components/news-slider";
+import { TeamCrest } from "@/components/team-crest";
 import { TournamentListItem } from "@/components/tournament-item";
-import { ButtonLink, Container, GameMark, Panel, SectionHeading, TextLink } from "@/components/ui";
+import { TrophyIcon } from "@/components/trophies";
+import { ButtonLink, Container, Panel, SectionHeading, TextLink } from "@/components/ui";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getGames } from "@/lib/data/games";
 import { getLadderLeaders, getRecentResults, getSiteStats } from "@/lib/data/home";
 import { getFeaturedNews } from "@/lib/data/news";
-import { getOpenTournaments } from "@/lib/data/tournaments";
-import { formatNumber, formatRating, formatRecord } from "@/lib/format";
+import { getOpenTournaments, getRecentChampions } from "@/lib/data/tournaments";
+import { formatDate, formatNumber, formatRating, formatRecord } from "@/lib/format";
 import { site } from "@/lib/site";
 
 export default function HomePage() {
@@ -28,7 +31,7 @@ async function Hero() {
   const [stats, news] = await Promise.all([getSiteStats(), getFeaturedNews(6)]);
   const statItems = [
     { label: "Players", value: stats.players },
-    { label: "Clans", value: stats.clans },
+    { label: "Teams", value: stats.teams },
     { label: "Matches played", value: stats.matches },
     { label: "Games", value: stats.games },
   ];
@@ -48,7 +51,7 @@ async function Hero() {
         <div>
           <p className="inline-flex items-center gap-2 rounded-full border border-brand-500/30 bg-brand-500/10 px-3 py-1 text-xs font-semibold tracking-wide text-brand-300">
             <span className="size-1.5 animate-pulse rounded-full bg-brand-400" />
-            Season 1 is live · Free to play
+            Every season ends in a championship · Free to play
           </p>
           <h1 className="mt-6 font-display text-5xl leading-[0.95] font-bold tracking-tight uppercase sm:text-6xl xl:text-7xl">
             <span className="bg-gradient-to-br from-white from-40% to-brand-300 bg-clip-text text-transparent">
@@ -130,26 +133,36 @@ async function GamesSection() {
 }
 
 async function ActivitySection() {
-  const [leaders, results, tournaments] = await Promise.all([
+  const [leaders, results, tournaments, champions] = await Promise.all([
     getLadderLeaders(6),
     getRecentResults(6),
     getOpenTournaments({ limit: 4 }),
+    getRecentChampions(5),
   ]);
 
   return (
     <section aria-labelledby="activity-heading" className="pb-16">
       <Container>
         <SectionHeading id="activity-heading" eyebrow="Around the ladders" title="What's happening" />
-        <div className="grid gap-5 lg:grid-cols-3">
+        <div className="grid gap-5 md:grid-cols-2">
           <Panel title="Ladder leaders">
             <ul className="divide-y divide-ink-800">
               {leaders.map((leader) => (
                 <li key={`${leader.game.slug}/${leader.ladder.slug}`} className="flex items-center gap-3 px-5 py-3">
-                  <GameMark shortName={leader.game.shortName} accentColor={leader.game.accentColor} size="sm" />
+                  {leader.crest ? (
+                    <TeamCrest crest={leader.crest} size="sm" />
+                  ) : (
+                    <Avatar name={leader.name} src={leader.avatarUrl} size="sm" />
+                  )}
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-semibold text-white">
-                      {leader.tag && <span className="mr-1 text-ink-400">[{leader.tag}]</span>}
-                      {leader.name}
+                      {leader.href ? (
+                        <Link href={leader.href} className="hover:text-brand-300">
+                          {leader.name}
+                        </Link>
+                      ) : (
+                        leader.name
+                      )}
                     </p>
                     <Link
                       href={`/games/${leader.game.slug}/${leader.ladder.slug}`}
@@ -179,6 +192,32 @@ async function ActivitySection() {
             </ul>
           </Panel>
 
+          <Panel title="Recent champions" action={<TextLink href="/tournaments">Championships</TextLink>}>
+            {champions.length > 0 ? (
+              <ul className="divide-y divide-ink-800">
+                {champions.map((c) => (
+                  <li key={c.slug}>
+                    <Link href={`/tournaments/${c.slug}`} className="flex items-center gap-3 px-5 py-3 transition-colors hover:bg-ink-850">
+                      <TrophyIcon kind="CHAMPION" className="size-8" />
+                      {c.champion.crest ? (
+                        <TeamCrest crest={c.champion.crest} size="sm" />
+                      ) : (
+                        <Avatar name={c.champion.name} src={c.champion.avatarUrl} size="sm" />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-white">{c.champion.name}</p>
+                        <p className="truncate text-xs text-ink-400">{c.name}</p>
+                      </div>
+                      <span className="text-xs text-ink-500">{formatDate(c.completedAt)}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="px-5 py-8 text-center text-sm text-ink-400">The first season championships are still to come.</p>
+            )}
+          </Panel>
+
           <Panel title="Upcoming tournaments" action={<TextLink href="/tournaments">See all</TextLink>}>
             <ul className="divide-y divide-ink-800">
               {tournaments.map((tournament) => (
@@ -199,11 +238,15 @@ const STEPS = [
   },
   {
     title: "Join a ladder or a team",
-    body: "Play solo on 1v1 ladders, bring your clan, or let the team finder put a squad together for you.",
+    body: "Play solo on 1v1 ladders, build a team (teammates don't need accounts to be on the roster), or join the free agents and get matched into a squad.",
   },
   {
     title: "Challenge, report, climb",
-    body: "Post an anonymous challenge or call out a rival directly. Report the result and your rating moves. Staff settle any disputes.",
+    body: "Post an anonymous challenge or call out a rival. Report the result with your lineup, stats and a screenshot, and your Elo rating moves.",
+  },
+  {
+    title: "Make the championship",
+    body: "When a ladder's season ends, the top of the standings play a bracket for the title, trophies and profile perks. Ladders don't reset.",
   },
 ];
 
@@ -220,7 +263,7 @@ function HowItWorks() {
               title="From sign-up to #1"
               action={<TextLink href="/news/how-ladder-ratings-work">How ratings work →</TextLink>}
             />
-            <ol className="grid gap-6 md:grid-cols-3">
+            <ol className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
               {STEPS.map((step, i) => (
                 <li key={step.title} className="flex gap-4">
                   <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand-500 font-display text-lg font-bold text-ink-950">

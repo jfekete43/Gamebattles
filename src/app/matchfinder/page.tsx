@@ -25,7 +25,7 @@ export default function MatchfinderPage({ searchParams }: PageProps<"/matchfinde
           <p className="text-sm font-semibold tracking-[0.18em] text-brand-400 uppercase">Matchfinder</p>
           <h1 className="mt-1 font-display text-3xl font-bold text-white sm:text-4xl">Open challenges</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-ink-400">
-            Players and clans post a time and terms; you see only their skill level. Accept one and the match is on. To post
+            Players and teams post a time and terms; you see only their skill level. Accept one and the match is on. To post
             your own, open the ladder you want to play.
           </p>
           <Suspense fallback={<div className="mt-6 h-9" />}>

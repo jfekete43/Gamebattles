@@ -5,8 +5,10 @@ import { findMyEntries, type MyEntry } from "@/lib/ladder/membership";
 import { gamesPlayed } from "@/lib/ladder/results";
 import { matchPermissions, type MatchPermissions } from "@/lib/matches/permissions";
 import { resolveReports, type Side } from "@/lib/matches/reports";
+import { AWARD_LABELS, type AwardKind } from "@/lib/awards";
+import { teamPath } from "@/lib/teams/paths";
 import { getIncomingChallenges, getOutgoingChallenges, type DirectChallengeRow } from "./challenges";
-import { getClansForUser, getInvitesForUser } from "./clans";
+import { getClansForUser, getFollowedTeams, getInvitesForUser } from "./clans";
 import { getMatchesForEntries, getOpenDisputesForEntries, type MatchListRow } from "./matches";
 import { getMyTeamSearches } from "./teams";
 
@@ -41,7 +43,7 @@ const NEEDS_ME: MatchTodo[] = ["REPORT", "CONFIRM", "FINALIZE"];
 export interface LadderStanding {
   entryId: string;
   ladder: { slug: string; name: string; teamSize: number; game: { slug: string; name: string; shortName: string; accentColor: string } };
-  clan: { name: string; tag: string } | null;
+  clan: { name: string; tag: string; href: string } | null;
   rating: number;
   wins: number;
   losses: number;
@@ -61,7 +63,7 @@ async function getStandingsForEntries(entryIds: string[]): Promise<LadderStandin
       wins: true,
       losses: true,
       draws: true,
-      clan: { select: { name: true, tag: true } },
+      clan: { select: { name: true, tag: true, series: { select: { slug: true } } } },
       ladder: {
         select: {
           slug: true,
@@ -75,7 +77,7 @@ async function getStandingsForEntries(entryIds: string[]): Promise<LadderStandin
   return entries.map((e) => ({
     entryId: e.id,
     ladder: e.ladder,
-    clan: e.clan,
+    clan: e.clan ? { name: e.clan.name, tag: e.clan.tag, href: teamPath(e.clan) } : null,
     rating: e.rating,
     wins: e.wins,
     losses: e.losses,
@@ -92,6 +94,66 @@ function sideIn(match: MatchListRow, byId: Map<string, MyEntry>): { entry: MyEnt
   return away ? { entry: away, side: "AWAY" } : null;
 }
 
+export interface MyChampionship {
+  slug: string;
+  name: string;
+  /** Who the user is in it with: their team, or themselves. */
+  entryLabel: string;
+  seed: number | null;
+  /** Still in the bracket. */
+  alive: boolean;
+  /** Their finish once it's settled ("Semifinalist", "Champion"). */
+  finish: string | null;
+  completed: boolean;
+}
+
+/** Championships the user's teams or solo entries qualified for: live ones, then the last few finished. */
+async function getMyChampionships(entryIds: string[]): Promise<MyChampionship[]> {
+  if (entryIds.length === 0) return [];
+  const tournaments = await db.tournament.findMany({
+    where: { kind: "CHAMPIONSHIP", entries: { some: { ladderEntryId: { in: entryIds } } } },
+    orderBy: { startsAt: "desc" },
+    take: 8,
+    select: {
+      slug: true,
+      name: true,
+      status: true,
+      entries: {
+        where: { ladderEntryId: { in: entryIds } },
+        select: { seed: true, ladderEntryId: true, ladderEntry: { select: { clan: { select: { name: true } } } } },
+      },
+      awards: { where: { ladderEntryId: { in: entryIds } }, select: { kind: true, ladderEntryId: true } },
+      matches: {
+        where: { status: "COMPLETED", OR: [{ homeEntryId: { in: entryIds } }, { awayEntryId: { in: entryIds } }] },
+        select: { result: true, homeEntryId: true, awayEntryId: true },
+      },
+    },
+  });
+  return tournaments
+    .flatMap((t) =>
+      t.entries.map((entry) => {
+        const lost = t.matches.some(
+          (m) =>
+            (m.homeEntryId === entry.ladderEntryId && m.result === "AWAY") ||
+            (m.awayEntryId === entry.ladderEntryId && m.result === "HOME"),
+        );
+        const kind = t.awards.find((a) => a.ladderEntryId === entry.ladderEntryId)?.kind;
+        const completed = t.status === "COMPLETED";
+        const settled = lost || completed;
+        return {
+          slug: t.slug,
+          name: t.name,
+          entryLabel: entry.ladderEntry?.clan?.name ?? "You",
+          seed: entry.seed,
+          alive: !settled,
+          finish: settled && kind ? (AWARD_LABELS[kind as AwardKind] ?? kind) : null,
+          completed,
+        };
+      }),
+    )
+    .sort((a, b) => Number(b.alive) - Number(a.alive));
+}
+
 export interface Dashboard {
   entries: MyEntry[];
   incoming: DirectChallengeRow[];
@@ -103,6 +165,8 @@ export interface Dashboard {
   clans: Awaited<ReturnType<typeof getClansForUser>>;
   searches: Awaited<ReturnType<typeof getMyTeamSearches>>;
   standings: LadderStanding[];
+  followed: Awaited<ReturnType<typeof getFollowedTeams>>;
+  championships: MyChampionship[];
 }
 
 export async function getDashboard(userId: string, now: Date): Promise<Dashboard> {
@@ -111,7 +175,7 @@ export async function getDashboard(userId: string, now: Date): Promise<Dashboard
   const managed = entries.filter((e) => e.canManage).map((e) => e.id);
   const byId = new Map(entries.map((e) => [e.id, e]));
 
-  const [incoming, outgoing, active, completedDisputes, recent, invites, clans, searches, standings] = await Promise.all([
+  const [incoming, outgoing, active, completedDisputes, recent, invites, clans, searches, standings, followed, championships] = await Promise.all([
     getIncomingChallenges(managed, now),
     getOutgoingChallenges(ids, now),
     getMatchesForEntries(ids, { active: true, limit: 50 }),
@@ -121,6 +185,8 @@ export async function getDashboard(userId: string, now: Date): Promise<Dashboard
     getClansForUser(userId),
     getMyTeamSearches(userId),
     getStandingsForEntries(ids),
+    getFollowedTeams(userId),
+    getMyChampionships(ids),
   ]);
 
   const mine = (rows: MatchListRow[]) =>
@@ -140,6 +206,8 @@ export async function getDashboard(userId: string, now: Date): Promise<Dashboard
     clans,
     searches,
     standings,
+    followed,
+    championships,
   };
 }
 

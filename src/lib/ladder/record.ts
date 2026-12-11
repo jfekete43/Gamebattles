@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import { MATCH_STATUS } from "@/lib/constants";
 import { isRatingSystem, type RatingSystem } from "@/lib/rating";
+import { advanceChampionship } from "@/lib/seasons/service";
 import { applyMatchResult, replayLadder, type EntryStats, type MatchResult } from "./results";
 
 // No "server-only" here: the seed script uses these too.
@@ -41,6 +42,9 @@ export interface CompleteMatchInput {
  * both entries' ratings and records, and stores the before/after ratings on
  * the match. Run it inside a transaction. Refuses a match that's already
  * finished, so a result can't be counted twice.
+ *
+ * Championship matches aren't rated and leave ladder records alone; instead
+ * the winner moves on in the bracket.
  */
 export async function completeMatch(tx: Tx, input: CompleteMatchInput) {
   const match = await tx.match.findUnique({
@@ -49,6 +53,7 @@ export async function completeMatch(tx: Tx, input: CompleteMatchInput) {
       status: true,
       homeEntryId: true,
       awayEntryId: true,
+      tournamentId: true,
       ladder: { select: { ratingSystem: true } },
       homeEntry: { select: entryStatsSelect },
       awayEntry: { select: entryStatsSelect },
@@ -57,6 +62,22 @@ export async function completeMatch(tx: Tx, input: CompleteMatchInput) {
   if (!match) throw new Error(`Match ${input.matchId} not found`);
   if (match.status !== MATCH_STATUS.SCHEDULED && match.status !== MATCH_STATUS.DISPUTED) {
     throw new Error(`Match ${input.matchId} is already ${match.status.toLowerCase()}`);
+  }
+
+  if (match.tournamentId) {
+    if (input.result === "DRAW") throw new Error("Championship matches can't be drawn");
+    const updated = await tx.match.update({
+      where: { id: input.matchId },
+      data: {
+        status: MATCH_STATUS.COMPLETED,
+        result: input.result,
+        homeScore: input.homeScore ?? null,
+        awayScore: input.awayScore ?? null,
+        completedAt: input.completedAt,
+      },
+    });
+    await advanceChampionship(tx, input.matchId, input.completedAt);
+    return updated;
   }
 
   const before: { home: EntryStats; away: EntryStats } = { home: match.homeEntry, away: match.awayEntry };
@@ -103,7 +124,9 @@ function sameStats(a: EntryStats, b: EntryStats): boolean {
 /**
  * Recomputes every rating on a ladder by replaying its completed matches in
  * order. Staff changes to old results go through this, so later matches are
- * re-rated on top of the corrected history. Only rows that change are written.
+ * re-rated on top of the corrected history, and so does switching a ladder
+ * between Elo and Glicko-2. Only rows that change are written. Championship
+ * matches aren't rated, so they're left out.
  */
 export async function recalculateLadder(tx: Tx, ladderId: string): Promise<void> {
   const ladder = await tx.ladder.findUniqueOrThrow({
@@ -111,7 +134,7 @@ export async function recalculateLadder(tx: Tx, ladderId: string): Promise<void>
     select: { ratingSystem: true, entries: { select: { id: true, ...entryStatsSelect } } },
   });
   const matches = await tx.match.findMany({
-    where: { ladderId, status: MATCH_STATUS.COMPLETED },
+    where: { ladderId, status: MATCH_STATUS.COMPLETED, tournamentId: null },
     orderBy: [{ completedAt: "asc" }, { createdAt: "asc" }, { id: "asc" }],
     select: {
       id: true,

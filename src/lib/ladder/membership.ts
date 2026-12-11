@@ -98,11 +98,8 @@ export async function ladderConflicts(
   return entries.flatMap((entry): LadderConflict[] => {
     const ladderName = `${entry.ladder.game.shortName} ${entry.ladder.name}`;
     if (entry.userId) return [{ ladderId: entry.ladderId, ladderName, clanName: null, userId: entry.userId }];
-    return (entry.clan?.members ?? []).map((m) => ({
-      ladderId: entry.ladderId,
-      ladderName,
-      clanName: entry.clan!.name,
-      userId: m.userId,
-    }));
+    return (entry.clan?.members ?? []).flatMap((m) =>
+      m.userId ? [{ ladderId: entry.ladderId, ladderName, clanName: entry.clan!.name, userId: m.userId }] : [],
+    );
   });
 }

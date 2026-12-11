@@ -1,159 +1,215 @@
 import "server-only";
-import { MATCH_STATUS } from "@/lib/constants";
 import { db } from "@/lib/db";
-import { skillLevel, type SkillLevel } from "@/lib/ladder/levels";
-import { gamesPlayed } from "@/lib/ladder/results";
-import { matchResultInclude, toMatchResultRow, type MatchResultRow } from "./ladders";
+import { teamPath } from "@/lib/teams/paths";
+import { mediaUrl } from "@/lib/uploads/urls";
+import type { CrestInfo } from "./entries";
 
-export interface ClanMemberRow {
-  userId: string;
-  username: string;
-  role: string;
-  joinedAt: Date;
-}
+const crestSelect = { tag: true, primaryColor: true, secondaryColor: true, logoId: true } as const;
 
-export interface ClanLadderRow {
-  entryId: string;
-  ladder: {
-    id: string;
-    slug: string;
-    name: string;
-    teamSize: number;
-    rosterSize: number;
-    game: { slug: string; name: string; shortName: string; accentColor: string };
-  };
-  rating: number;
-  wins: number;
-  losses: number;
-  draws: number;
-  gamesPlayed: number;
-  level: SkillLevel;
-}
-
-export interface ClanDetail {
-  id: string;
-  name: string;
-  tag: string;
-  description: string | null;
-  autoFormed: boolean;
-  createdAt: Date;
-  members: ClanMemberRow[];
-  ladders: ClanLadderRow[];
-  recentMatches: MatchResultRow[];
-}
-
-const ROLE_ORDER: Record<string, number> = { LEADER: 0, CAPTAIN: 1, MEMBER: 2 };
-
-export async function getClanByTag(tag: string): Promise<ClanDetail | null> {
-  const clan = await db.clan.findUnique({
-    where: { tag: tag.toUpperCase() },
-    include: {
-      members: { include: { user: { select: { username: true } } }, orderBy: { joinedAt: "asc" } },
-      ladderEntries: {
-        include: {
-          ladder: {
-            select: {
-              id: true,
-              slug: true,
-              name: true,
-              teamSize: true,
-              rosterSize: true,
-              game: { select: { slug: true, name: true, shortName: true, accentColor: true } },
-            },
-          },
-        },
-        orderBy: { createdAt: "asc" },
-      },
-    },
-  });
-  if (!clan) return null;
-
-  const entryIds = clan.ladderEntries.map((e) => e.id);
-  const recent = await db.match.findMany({
-    where: {
-      status: MATCH_STATUS.COMPLETED,
-      OR: [{ homeEntryId: { in: entryIds } }, { awayEntryId: { in: entryIds } }],
-    },
-    orderBy: { completedAt: "desc" },
-    take: 8,
-    include: matchResultInclude,
-  });
-
+function crest(team: { tag: string; primaryColor: string; secondaryColor: string; logoId: string | null }): CrestInfo {
   return {
-    id: clan.id,
-    name: clan.name,
-    tag: clan.tag,
-    description: clan.description,
-    autoFormed: clan.autoFormed,
-    createdAt: clan.createdAt,
-    members: clan.members
-      .map((m) => ({ userId: m.userId, username: m.user.username, role: m.role, joinedAt: m.joinedAt }))
-      .sort((a, b) => (ROLE_ORDER[a.role] ?? 9) - (ROLE_ORDER[b.role] ?? 9) || a.joinedAt.getTime() - b.joinedAt.getTime()),
-    ladders: clan.ladderEntries.map((entry) => ({
-      entryId: entry.id,
-      ladder: entry.ladder,
-      rating: entry.rating,
-      wins: entry.wins,
-      losses: entry.losses,
-      draws: entry.draws,
-      gamesPlayed: gamesPlayed(entry),
-      level: skillLevel(entry),
-    })),
-    recentMatches: recent.map(toMatchResultRow),
+    tag: team.tag,
+    primaryColor: team.primaryColor,
+    secondaryColor: team.secondaryColor,
+    logoUrl: team.logoId ? mediaUrl(team.logoId) : null,
   };
-}
-
-/** Pending invites a clan has sent. */
-export async function getClanInvites(clanId: string) {
-  return db.clanInvite.findMany({
-    where: { clanId, status: "PENDING" },
-    orderBy: { createdAt: "desc" },
-    select: { id: true, createdAt: true, user: { select: { id: true, username: true } }, invitedBy: { select: { username: true } } },
-  });
-}
-
-/** Team ladders a clan could enter: active, not entered yet. */
-export async function getEnterableLadders(clanId: string) {
-  return db.ladder.findMany({
-    where: { active: true, teamSize: { gt: 1 }, game: { active: true }, entries: { none: { clanId } } },
-    orderBy: [{ game: { sortOrder: "asc" } }, { teamSize: "asc" }],
-    select: { id: true, name: true, rosterSize: true, game: { select: { name: true } } },
-  });
 }
 
 /** Pending invites sent to a user. */
 export async function getInvitesForUser(userId: string) {
-  return db.clanInvite.findMany({
+  const invites = await db.clanInvite.findMany({
     where: { userId, status: "PENDING" },
     orderBy: { createdAt: "desc" },
     select: {
       id: true,
       createdAt: true,
       invitedBy: { select: { username: true } },
-      clan: { select: { name: true, tag: true, _count: { select: { members: true } } } },
+      member: { select: { gamertag: true } },
+      clan: {
+        select: { name: true, ...crestSelect, series: { select: { slug: true, name: true } }, _count: { select: { members: true } } },
+      },
     },
   });
+  return invites.map((invite) => ({
+    id: invite.id,
+    createdAt: invite.createdAt,
+    invitedBy: invite.invitedBy.username,
+    /** The placeholder spot the invite claims, if any. */
+    claims: invite.member?.gamertag ?? null,
+    team: {
+      name: invite.clan.name,
+      tag: invite.clan.tag,
+      href: teamPath(invite.clan),
+      series: invite.clan.series.name,
+      members: invite.clan._count.members,
+      crest: crest(invite.clan),
+    },
+  }));
 }
 
-/** Clans a user belongs to, with their role. */
+/** Teams a user plays for, with their role. */
 export async function getClansForUser(userId: string) {
   const memberships = await db.clanMember.findMany({
     where: { userId },
     orderBy: { joinedAt: "desc" },
     select: {
       role: true,
+      position: true,
       joinedAt: true,
+      gamertag: true,
       clan: {
         select: {
           id: true,
           name: true,
-          tag: true,
           autoFormed: true,
           createdAt: true,
+          ...crestSelect,
+          series: { select: { slug: true, name: true } },
           _count: { select: { members: true, ladderEntries: true } },
         },
       },
     },
   });
-  return memberships.map((m) => ({ ...m.clan, role: m.role, joinedAt: m.joinedAt }));
+  return memberships.map((m) => ({
+    id: m.clan.id,
+    name: m.clan.name,
+    tag: m.clan.tag,
+    href: teamPath(m.clan),
+    series: m.clan.series,
+    autoFormed: m.clan.autoFormed,
+    createdAt: m.clan.createdAt,
+    members: m.clan._count.members,
+    ladders: m.clan._count.ladderEntries,
+    crest: crest(m.clan),
+    role: m.role,
+    position: m.position,
+    gamertag: m.gamertag,
+    joinedAt: m.joinedAt,
+  }));
+}
+
+/** Teams the user follows, for the dashboard. */
+export async function getFollowedTeams(userId: string) {
+  const follows = await db.clanFollow.findMany({
+    where: { userId },
+    orderBy: { createdAt: "desc" },
+    select: {
+      clan: {
+        select: {
+          id: true,
+          name: true,
+          ...crestSelect,
+          series: { select: { slug: true, name: true } },
+          ladderEntries: {
+            orderBy: { lastMatchAt: { sort: "desc", nulls: "last" } },
+            take: 1,
+            select: {
+              rating: true,
+              wins: true,
+              losses: true,
+              draws: true,
+              lastMatchAt: true,
+              ladder: { select: { name: true, game: { select: { shortName: true } } } },
+            },
+          },
+        },
+      },
+    },
+  });
+  return follows.map(({ clan }) => ({
+    id: clan.id,
+    name: clan.name,
+    tag: clan.tag,
+    href: teamPath(clan),
+    series: clan.series.name,
+    crest: crest(clan),
+    latest: clan.ladderEntries[0]
+      ? {
+          ladderLabel: `${clan.ladderEntries[0].ladder.game.shortName} ${clan.ladderEntries[0].ladder.name}`,
+          rating: clan.ladderEntries[0].rating,
+          wins: clan.ladderEntries[0].wins,
+          losses: clan.ladderEntries[0].losses,
+          draws: clan.ladderEntries[0].draws,
+          lastMatchAt: clan.ladderEntries[0].lastMatchAt,
+        }
+      : null,
+  }));
+}
+
+export interface DirectoryTeam {
+  id: string;
+  name: string;
+  tag: string;
+  href: string;
+  region: string | null;
+  crest: CrestInfo;
+  members: number;
+  followers: number;
+  titles: number;
+  bestRating: number | null;
+  wins: number;
+  losses: number;
+}
+
+export interface DirectorySeries {
+  slug: string;
+  name: string;
+  titles: string[];
+  teams: DirectoryTeam[];
+}
+
+/** Every team, grouped by series, best rated first. `query` filters by name or tag. */
+export async function getTeamDirectory(query: string): Promise<DirectorySeries[]> {
+  const q = query.trim();
+  const series = await db.gameSeries.findMany({
+    orderBy: { sortOrder: "asc" },
+    select: {
+      slug: true,
+      name: true,
+      games: { where: { active: true }, orderBy: { sortOrder: "asc" }, select: { name: true } },
+      teams: {
+        where: q ? { OR: [{ name: { contains: q } }, { tag: { contains: q.toUpperCase() } }] } : undefined,
+        select: {
+          id: true,
+          name: true,
+          region: true,
+          ...crestSelect,
+          _count: { select: { members: true, followers: true } },
+          awards: { where: { scope: "TEAM", kind: "CHAMPION" }, select: { id: true } },
+          ladderEntries: { select: { rating: true, wins: true, losses: true } },
+        },
+      },
+    },
+  });
+  return series
+    .map((s) => ({
+      slug: s.slug,
+      name: s.name,
+      titles: s.games.map((g) => g.name),
+      teams: s.teams
+        .map((t) => ({
+          id: t.id,
+          name: t.name,
+          tag: t.tag,
+          href: teamPath({ tag: t.tag, series: s }),
+          region: t.region,
+          crest: crest(t),
+          members: t._count.members,
+          followers: t._count.followers,
+          titles: t.awards.length,
+          bestRating: t.ladderEntries.length > 0 ? Math.max(...t.ladderEntries.map((e) => e.rating)) : null,
+          wins: t.ladderEntries.reduce((n, e) => n + e.wins, 0),
+          losses: t.ladderEntries.reduce((n, e) => n + e.losses, 0),
+        }))
+        .sort((a, b) => b.titles - a.titles || (b.bestRating ?? 0) - (a.bestRating ?? 0)),
+    }))
+    .filter((s) => !q || s.teams.length > 0);
+}
+
+/** Series a new team can pick from. */
+export async function getSeriesOptions() {
+  return db.gameSeries.findMany({
+    orderBy: { sortOrder: "asc" },
+    select: { id: true, slug: true, name: true, games: { where: { active: true }, select: { name: true } } },
+  });
 }

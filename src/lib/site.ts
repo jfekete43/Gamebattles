@@ -4,7 +4,7 @@
  */
 export const site = {
   name: "GameBattles",
-  tagline: "Climb the ladders. Build your clan. Win tournaments.",
+  tagline: "Climb the ladders. Build your team. Win the championship.",
   description:
-    "Free competitive ladders, clans and tournaments for console and PC players, ranked with a modern skill rating system.",
+    "Free competitive ladders, teams and season championships for console and PC players, ranked with Elo ratings.",
 };

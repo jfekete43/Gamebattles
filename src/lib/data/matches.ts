@@ -3,18 +3,55 @@ import { DISPUTE_STATUS, MATCH_STATUS } from "@/lib/constants";
 import { db } from "@/lib/db";
 import type { MatchFacts } from "@/lib/matches/permissions";
 import type { ReportOutcome, Side, SideReport } from "@/lib/matches/reports";
+import { roundName, totalRounds } from "@/lib/seasons/rules";
+import type { StatLine } from "@/lib/stats/templates";
+import { mediaUrl } from "@/lib/uploads/urls";
 import { entryIdentitySelect, entryName, type EntryName } from "./entries";
+
+export interface RosterSlotRow {
+  id: string;
+  memberId: string | null;
+  username: string | null;
+  gamertag: string;
+  role: string;
+  position: string | null;
+  joinedAt: Date;
+  eligibleAt: Date;
+  /** Cleared to play by the scheduled start, when the match was made. */
+  eligible: boolean;
+}
+
+export interface PlayerLineRow {
+  gamertag: string;
+  username: string | null;
+  /** The roster slot this line came from, to pre-fill forms. */
+  slotId: string | null;
+  hasStats: boolean;
+  line: StatLine;
+}
+
+export interface ProofRow {
+  id: string;
+  imageUrl: string | null;
+  width: number | null;
+  height: number | null;
+  url: string | null;
+  submittedBy: string;
+  createdAt: Date;
+}
 
 export interface MatchDetailSide extends EntryName {
   entryId: string;
-  /** For linking clan pages. */
-  clanTag: string | null;
   rating: number;
   ratingBefore: number | null;
   ratingAfter: number | null;
   score: number | null;
-  /** Clan members, for team ladders. */
-  roster: { username: string; role: string }[];
+  /** The roster as it stood when the match was made. */
+  roster: RosterSlotRow[];
+  /** Who the side says played, with stats if they entered them. */
+  lineup: PlayerLineRow[];
+  hasStats: boolean;
+  proofs: ProofRow[];
 }
 
 export interface MatchReportRow {
@@ -62,8 +99,12 @@ export interface MatchDetail {
     name: string;
     teamSize: number;
     allowDraws: boolean;
+    requireProof: boolean;
     game: { slug: string; name: string; shortName: string; accentColor: string };
+    statTemplate: string;
   };
+  /** Set for championship matches. */
+  championship: { slug: string; name: string; round: string } | null;
   home: MatchDetailSide;
   away: MatchDetailSide;
   /** Terms from the challenge that set up the match. */
@@ -78,13 +119,6 @@ const sideSelect = {
   id: true,
   rating: true,
   ...entryIdentitySelect,
-  clan: {
-    select: {
-      name: true,
-      tag: true,
-      members: { select: { role: true, user: { select: { username: true } } }, orderBy: { joinedAt: "asc" as const } },
-    },
-  },
 } as const;
 
 const ROLE_ORDER: Record<string, number> = { LEADER: 0, CAPTAIN: 1, MEMBER: 2 };
@@ -100,13 +134,23 @@ export async function getMatchDetail(id: string): Promise<MatchDetail | null> {
           name: true,
           teamSize: true,
           allowDraws: true,
-          game: { select: { slug: true, name: true, shortName: true, accentColor: true } },
+          requireProof: true,
+          game: {
+            select: { slug: true, name: true, shortName: true, accentColor: true, series: { select: { statTemplate: true } } },
+          },
         },
       },
+      tournament: { select: { slug: true, name: true, bracketSize: true } },
       homeEntry: { select: sideSelect },
       awayEntry: { select: sideSelect },
       challenge: { select: { kind: true, notes: true } },
       reports: { include: { user: { select: { username: true } } }, orderBy: { createdAt: "asc" } },
+      rosterSlots: { include: { user: { select: { username: true } } }, orderBy: { joinedAt: "asc" } },
+      playerStats: { include: { user: { select: { username: true } } }, orderBy: { createdAt: "asc" } },
+      proofs: {
+        include: { upload: { select: { id: true, width: true, height: true } }, submittedBy: { select: { username: true } } },
+        orderBy: { createdAt: "asc" },
+      },
       dispute: {
         include: {
           openedBy: { select: { username: true } },
@@ -119,18 +163,54 @@ export async function getMatchDetail(id: string): Promise<MatchDetail | null> {
   });
   if (!match) return null;
 
-  const side = (entry: typeof match.homeEntry, before: number | null, after: number | null, score: number | null): MatchDetailSide => ({
-    ...entryName(entry),
-    entryId: entry.id,
-    clanTag: entry.clan?.tag ?? null,
-    rating: entry.rating,
-    ratingBefore: before,
-    ratingAfter: after,
-    score,
-    roster: (entry.clan?.members ?? [])
-      .map((m) => ({ username: m.user.username, role: m.role }))
-      .sort((a, b) => (ROLE_ORDER[a.role] ?? 9) - (ROLE_ORDER[b.role] ?? 9)),
-  });
+  const side = (entry: typeof match.homeEntry, before: number | null, after: number | null, score: number | null): MatchDetailSide => {
+    const roster = match.rosterSlots
+      .filter((slot) => slot.entryId === entry.id)
+      .map((slot) => ({
+        id: slot.id,
+        memberId: slot.memberId,
+        username: slot.user?.username ?? null,
+        gamertag: slot.gamertag,
+        role: slot.role,
+        position: slot.position,
+        joinedAt: slot.joinedAt,
+        eligibleAt: slot.eligibleAt,
+        eligible: slot.eligible,
+      }))
+      .sort((a, b) => (ROLE_ORDER[a.role] ?? 9) - (ROLE_ORDER[b.role] ?? 9));
+    const lineup = match.playerStats
+      .filter((row) => row.entryId === entry.id)
+      .map((row) => ({
+        gamertag: row.gamertag,
+        username: row.user?.username ?? null,
+        slotId:
+          roster.find((slot) => (row.memberId ? slot.memberId === row.memberId : slot.gamertag === row.gamertag))?.id ?? null,
+        hasStats: row.hasStats,
+        line: { stat1: row.stat1, stat2: row.stat2, stat3: row.stat3, stat4: row.stat4 },
+      }));
+    return {
+      ...entryName(entry),
+      entryId: entry.id,
+      rating: entry.rating,
+      ratingBefore: before,
+      ratingAfter: after,
+      score,
+      roster,
+      lineup,
+      hasStats: lineup.some((row) => row.hasStats),
+      proofs: match.proofs
+        .filter((proof) => proof.entryId === entry.id)
+        .map((proof) => ({
+          id: proof.id,
+          imageUrl: proof.upload ? mediaUrl(proof.upload.id) : null,
+          width: proof.upload?.width ?? null,
+          height: proof.upload?.height ?? null,
+          url: proof.url,
+          submittedBy: proof.submittedBy.username,
+          createdAt: proof.createdAt,
+        })),
+    };
+  };
 
   const sideOf = (entryId: string): Side => (entryId === match.homeEntryId ? "HOME" : "AWAY");
   const reports: MatchReportRow[] = match.reports.map((r) => ({
@@ -144,6 +224,7 @@ export async function getMatchDetail(id: string): Promise<MatchDetail | null> {
   const asSideReport = (row?: MatchReportRow): SideReport | undefined =>
     row && { outcome: row.outcome, ourScore: row.ourScore, theirScore: row.theirScore, createdAt: row.createdAt };
 
+  const { game, ...ladder } = match.ladder;
   return {
     id: match.id,
     status: match.status,
@@ -152,7 +233,19 @@ export async function getMatchDetail(id: string): Promise<MatchDetail | null> {
     createdAt: match.createdAt,
     completedAt: match.completedAt,
     result: match.result,
-    ladder: match.ladder,
+    ladder: {
+      ...ladder,
+      game: { slug: game.slug, name: game.name, shortName: game.shortName, accentColor: game.accentColor },
+      statTemplate: game.series.statTemplate,
+    },
+    championship:
+      match.tournament && match.round
+        ? {
+            slug: match.tournament.slug,
+            name: match.tournament.name,
+            round: roundName(match.round, totalRounds(match.tournament.bracketSize ?? 2)),
+          }
+        : null,
     home: side(match.homeEntry, match.homeRatingBefore, match.homeRatingAfter, match.homeScore),
     away: side(match.awayEntry, match.awayRatingBefore, match.awayRatingAfter, match.awayScore),
     challenge: match.challenge,
@@ -204,6 +297,8 @@ export interface MatchListRow {
   home: EntryName & { entryId: string };
   away: EntryName & { entryId: string };
   ladder: { slug: string; name: string; game: { slug: string; name: string; shortName: string; accentColor: string } };
+  /** "Championship · Semifinals" for bracket matches. */
+  championship: string | null;
   facts: MatchFacts;
   dispute: { status: string; reason: string; createdAt: Date; messageCount: number } | null;
 }
@@ -216,6 +311,7 @@ export const matchListInclude = {
   },
   reports: { select: { entryId: true, outcome: true, ourScore: true, theirScore: true, createdAt: true } },
   dispute: { select: { status: true, reason: true, createdAt: true, _count: { select: { messages: true } } } },
+  tournament: { select: { bracketSize: true } },
 } as const;
 
 type MatchListSource = {
@@ -231,6 +327,8 @@ type MatchListSource = {
   homeEntry: Parameters<typeof entryName>[0] & { id: string };
   awayEntry: Parameters<typeof entryName>[0] & { id: string };
   ladder: MatchListRow["ladder"];
+  round: number | null;
+  tournament: { bracketSize: number | null } | null;
   reports: { entryId: string; outcome: string; ourScore: number | null; theirScore: number | null; createdAt: Date }[];
   dispute: { status: string; reason: string; createdAt: Date; _count: { messages: number } } | null;
 };
@@ -251,6 +349,10 @@ export function toMatchListRow(match: MatchListSource): MatchListRow {
     home: { ...entryName(match.homeEntry), entryId: match.homeEntry.id },
     away: { ...entryName(match.awayEntry), entryId: match.awayEntry.id },
     ladder: match.ladder,
+    championship:
+      match.tournament && match.round
+        ? `Championship · ${roundName(match.round, totalRounds(match.tournament.bracketSize ?? 2))}`
+        : null,
     facts: {
       status: match.status,
       scheduledAt: match.scheduledAt,

@@ -25,6 +25,12 @@ export interface MatchPermissions {
   canDispute: boolean;
   /** Last moment to dispute a completed match. */
   disputeUntil: Date | null;
+  /**
+   * Enter or update your side's lineup, stats and proof on their own: after
+   * your report while you wait for the other side, or after the match until
+   * the dispute window closes. Locked once a dispute is opened.
+   */
+  canSubmitLineup: boolean;
 }
 
 const NOTHING: MatchPermissions = {
@@ -35,6 +41,7 @@ const NOTHING: MatchPermissions = {
   finalizeAt: null,
   canDispute: false,
   disputeUntil: null,
+  canSubmitLineup: false,
 };
 
 /**
@@ -48,11 +55,8 @@ export function matchPermissions(facts: MatchFacts, side: Side | null, now: Date
 
   if (facts.status === MATCH_STATUS.COMPLETED) {
     const disputeUntil = facts.completedAt ? disputeDeadline(facts.completedAt) : null;
-    return {
-      ...NOTHING,
-      canDispute: !facts.hasDispute && disputeUntil !== null && now <= disputeUntil,
-      disputeUntil,
-    };
+    const open = !facts.hasDispute && disputeUntil !== null && now <= disputeUntil;
+    return { ...NOTHING, canDispute: open, disputeUntil, canSubmitLineup: open };
   }
   if (facts.status !== MATCH_STATUS.SCHEDULED) return NOTHING;
 
@@ -69,5 +73,6 @@ export function matchPermissions(facts: MatchFacts, side: Side | null, now: Date
     finalizeAt,
     canDispute: started && !facts.hasDispute,
     disputeUntil: null,
+    canSubmitLineup: started && !!mine,
   };
 }
